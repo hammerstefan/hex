@@ -14,6 +14,7 @@ pub(super) fn calendar_start(meeting: &CalendarMeeting) -> Start {
         meeting: MeetingStart {
             title: Some(meeting.display_title()),
             app: provider.map(|provider| provider.label().to_string()),
+            site: None,
             application: provider
                 .and_then(|provider| provider.application())
                 .map(str::to_string),

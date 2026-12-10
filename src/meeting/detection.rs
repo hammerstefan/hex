@@ -145,6 +145,7 @@ impl MeetingCandidate {
         crate::meeting::MeetingStart {
             title: self.named.then(|| self.title.clone()),
             app: self.app_label(),
+            site: self.site.clone(),
             application: self.application.clone(),
             calendar: None,
             title_source: if self.source == MeetingSource::Manual {
@@ -497,6 +498,7 @@ pub fn candidate_from_context(context: &ContextSnapshot) -> Option<MeetingCandid
             url.as_str(),
             &clean_google_meet_title(title),
         ));
+        meet.site = url.host_str().map(call_site_host);
         meet.call = google_meet_url_code(url);
         return Some(meet);
     }
@@ -2591,6 +2593,27 @@ mod tests {
             candidate(MeetingSource::SlackHuddle, "slack", "Slack huddle").offer_title(),
             "Slack huddle detected"
         );
+    }
+
+    #[test]
+    fn a_browser_meet_call_keeps_its_site_apart_from_its_app_label() {
+        let meet = candidate_from_microphone(
+            &brave(),
+            &context(
+                "Brave Browser",
+                Some("https://meet.google.com/abc-defg-hij"),
+                "Meet - abc-defg-hij - Brave",
+            ),
+        )
+        .unwrap();
+        assert_eq!(meet.source, MeetingSource::GoogleMeet);
+        assert_eq!(meet.site.as_deref(), Some("meet.google.com"));
+        let start = meet.recording_start();
+        // `app` names the service for the manifest and the window; the
+        // browser speaker extension sends the site, so the start must carry
+        // both.
+        assert_eq!(start.app.as_deref(), Some("Google Meet"));
+        assert_eq!(start.site.as_deref(), Some("meet.google.com"));
     }
 
     fn choice(key: &str, policy: MeetingPolicy) -> MeetingProviderChoice {

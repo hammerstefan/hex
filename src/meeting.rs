@@ -129,6 +129,10 @@ pub struct MeetingStart {
     pub title: Option<String>,
     /// The detected call application, such as `Zoom`.
     pub app: Option<String>,
+    /// The website host a browser call was detected on, such as
+    /// `meet.google.com`. Browser speaker evidence must match it; `app` may
+    /// be the service's display name ("Google Meet"), not the host.
+    pub site: Option<String>,
     /// The call app's canonical bundle identifier, whose input the
     /// microphone follows where the OS reports it.
     pub application: Option<String>,
@@ -514,6 +518,10 @@ pub fn record(
         (Some(_), TitleSource::Default) => TitleSource::User,
         (Some(_), source) => source,
     };
+    // The browser speaker registry matches the extension's `site` against
+    // this, not `manifest.app`: a detected Google Meet call's app label is
+    // "Google Meet", while the extension sends "meet.google.com".
+    let browser_site = start.site.clone();
     let mut manifest = MeetingManifest {
         schema_version: 1,
         id,
@@ -598,7 +606,7 @@ pub fn record(
         let capture_wall_ms = now_ms();
         let browser_meeting = BrowserMeeting::start(
             &meeting_dir,
-            manifest.app.clone(),
+            browser_site,
             capture_wall_ms,
             first_audio.clone(),
         );
