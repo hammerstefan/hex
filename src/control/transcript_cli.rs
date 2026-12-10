@@ -5,24 +5,24 @@ use std::path::Path;
 use std::sync::Arc;
 
 use clap::{Args, Subcommand};
-use color_eyre::eyre::{Result, WrapErr, eyre};
+use color_eyre::eyre::{eyre, Result, WrapErr};
 use serde::{Deserialize, Serialize};
 
 use crate::app_settings::AppSettings;
 use crate::dictation::vocabulary::VocabularyEntry;
 use crate::history::stats::HistoryStats;
-use crate::history::{HistoryEntry, HistoryKind, HistoryRetention, recordings};
-use crate::meeting::Labels;
+use crate::history::{recordings, HistoryEntry, HistoryKind, HistoryRetention};
 use crate::meeting::query::{
-    ChapterView, Library, ListQuery, Meeting, OffsetRange, SearchMatches, SearchQuery, TextHit,
-    TimeRange, TranscriptSource, search_texts,
+    search_texts, ChapterView, Library, ListQuery, Meeting, OffsetRange, SearchMatches,
+    SearchQuery, TextHit, TimeRange, TranscriptSource,
 };
+use crate::meeting::Labels;
 
 mod subtitles;
-use subtitles::{SubtitleFormat, render_subtitles};
+use subtitles::{render_subtitles, SubtitleFormat};
 mod tags;
-pub use tags::TagsCommand;
 use tags::require_tags;
+pub use tags::TagsCommand;
 
 #[derive(Args, Debug)]
 pub struct HistoryArgs {
@@ -221,6 +221,15 @@ pub enum MeetingsCommand {
     RestoreTranscript {
         /// The exact id `hex meetings list --json` prints.
         id: String,
+        #[command(flatten)]
+        output: crate::control::cli::Output,
+    },
+    /// Pair the Hex Speaker Names browser extension (Labs › Browser speaker
+    /// names), or with --revoke invalidate every paired token.
+    BrowserPair {
+        /// Invalidate every extension token instead of opening a window.
+        #[arg(long)]
+        revoke: bool,
         #[command(flatten)]
         output: crate::control::cli::Output,
     },
@@ -885,6 +894,7 @@ fn meetings_to(
         | MeetingsCommand::RestoreTranscript { .. } => {
             Err(eyre!("this command needs the running Hex"))
         }
+        MeetingsCommand::BrowserPair { .. } => Err(eyre!("this command needs the running Hex")),
     }
 }
 

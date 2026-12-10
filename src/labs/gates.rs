@@ -113,6 +113,14 @@ pub fn meet_app_speaker_names() -> bool {
     feature_on(Feature::MeetAppSpeakerNames)
 }
 
+/// Labs › Browser speaker names: while a meeting records a browser call,
+/// Hex listens on a fixed loopback port for a manually installed Chromium
+/// extension that shows who is on the call and who is speaking (Linux; read
+/// by the listener supervisor and by every naming caller).
+pub fn browser_speaker_names() -> bool {
+    feature_on(Feature::BrowserSpeakerNames)
+}
+
 /// Labs › Hide meeting timer in menu bar: while a meeting records on macOS,
 /// omit the elapsed-time text beside Hex's recording icon in the menu bar
 /// (read on each status-item refresh, so toggling takes effect at once).

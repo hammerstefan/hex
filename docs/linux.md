@@ -94,6 +94,47 @@ shortcut is on, or Hex isn't listening.
 For Nix/NixOS, use the [Nix guide](nix.md). Nix owns updates to that installation;
 Hex's signed updater owns only the direct-install layout below.
 
+## Browser speaker names (Labs)
+
+With **Labs › Browser speaker names** on (`labs.browser_speaker_names`, off by
+default), a meeting that records a call in a browser is named from a manually
+installed Chromium extension. Hex listens on `http://127.0.0.1:49731` while
+the lab is on; the extension posts who a Google Meet call shows on the call
+and who it marks speaking. Hex maps those looks onto the recording clock and
+runs the same naming pass as the native macOS and Windows reader. With the lab
+off, the port is closed and naming is unchanged. Google Meet is the first
+adapter; Teams and Zoom web are later.
+
+The extension is in the `hex-extensions` repository. Snap Chromium can load it
+unpacked only from a visible, user-owned directory: the snap's `home`
+interface does not grant access to top-level dot directories. For example:
+
+```sh
+mkdir -p ~/Hex/browser-speakers
+cp -r /path/to/hex-extensions/extension/* ~/Hex/browser-speakers/
+chmod -R u+rwX,go+rX ~/Hex/browser-speakers
+```
+
+Then open `chrome://extensions`, turn on **Developer mode**, choose **Load
+unpacked**, and select `~/Hex/browser-speakers`. Enable the lab and pair once:
+
+```sh
+hex settings set labs.browser_speaker_names true
+hex meetings browser-pair
+```
+
+Paste the printed address and one-time code into the extension's popup. The
+code is valid for two minutes and once. Hex stores only a hash of the token the
+extension receives; `hex meetings browser-pair --revoke` invalidates every
+token, and turning the lab off closes the listener. Use `127.0.0.1`, never
+`localhost`, because Hex binds IPv4 loopback only.
+
+Chromium may show a developer-mode extension warning at startup. Updating the
+extension means replacing its files and clicking **Reload** on
+`chrome://extensions`; the directory must stay in place. The first meeting with
+evidence may download Hex's CAM++ voiceprint model (about 28 MB, SHA-256
+verified); names still work from the floor alone while it downloads.
+
 ## One Hex Process
 
 Hex on Linux is **one process per user** (and per data directory), not a

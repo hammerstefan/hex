@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::super::{MeetingListArgs, MeetingsCommand, meetings_to};
+use super::super::{meetings_to, MeetingListArgs, MeetingsCommand};
 use super::*;
 
 const NOW: u64 = 1_792_700_000_000;

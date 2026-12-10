@@ -815,7 +815,31 @@ fn meetings(command: crate::control::transcript_cli::MeetingsCommand) -> u8 {
         MeetingsCommand::RestoreTranscript { id, output } => {
             send(ControlCommand::MeetingRestoreTranscript { id }, output)
         }
+        MeetingsCommand::BrowserPair { revoke, output } => browser_pair(revoke, output),
         command => report(crate::control::transcript_cli::meetings(&command)),
+    }
+}
+
+/// `hex meetings browser-pair`: opens a two-minute pairing window in the
+/// running Hex and prints the address and one-time code. `--revoke` removes
+/// the token file even when Hex is not running, then tells a running Hex to
+/// close its window.
+fn browser_pair(revoke: bool, output: Output) -> u8 {
+    if revoke {
+        if let Err(reason) = crate::local_api::revoke_browser_tokens() {
+            return fail(&reason);
+        }
+        if running() {
+            let _ = call(ControlRequest::new(ControlCommand::BrowserPairRevoke));
+        }
+        return print(
+            ControlReply::done("Revoked every browser speaker token"),
+            output,
+        );
+    }
+    match call(ControlRequest::new(ControlCommand::BrowserPair)) {
+        Ok(response) => print(response.reply, output),
+        Err(reply) => print(reply, output),
     }
 }
 

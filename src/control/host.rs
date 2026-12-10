@@ -236,6 +236,20 @@ fn command(host: &dyn Host, command: ControlCommand) -> ControlReply {
         ControlCommand::MeetingRestoreTranscript { id } => {
             super::meeting_again(crate::meeting::retranscribe::Request::Restore(id))
         }
+        ControlCommand::BrowserPair => reply(
+            crate::local_api::open_browser_pairing()
+                .map(|pairing| ControlReply::BrowserPair {
+                    url: pairing.url,
+                    code: pairing.code,
+                    expires_at_ms: pairing.expires_at_ms,
+                })
+                .map_err(|reason| ControlError::new("unavailable", reason)),
+        ),
+        ControlCommand::BrowserPairRevoke => reply(
+            crate::local_api::revoke_browser_tokens()
+                .map(|()| ControlReply::done("Revoked every browser speaker token"))
+                .map_err(|reason| ControlError::new("unavailable", reason)),
+        ),
         ControlCommand::SettingsGet { key } => reply(load().and_then(|settings| {
             Ok(ControlReply::Settings {
                 settings: match key {

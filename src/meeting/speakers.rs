@@ -41,6 +41,7 @@ mod adapter;
 mod calibrate;
 mod campplus;
 pub(super) mod diarize;
+pub(super) mod browser;
 mod evidence;
 mod fbank;
 mod floor;

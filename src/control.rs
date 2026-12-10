@@ -152,6 +152,13 @@ pub enum ControlCommand {
     MeetingRestoreTranscript {
         id: String,
     },
+    /// Labs › Browser speaker names: open a two-minute window in which the
+    /// extension can exchange a one-time code for a token. The reply
+    /// carries the code to print; it is never logged.
+    BrowserPair,
+    /// Labs › Browser speaker names: invalidate every extension token and
+    /// close any pairing window.
+    BrowserPairRevoke,
     SettingsGet {
         #[serde(default)]
         key: Option<String>,
@@ -281,6 +288,13 @@ pub enum ControlReply {
     ScrawlCaptureDetail(Box<ScrawlCaptureDetail>),
     ScrawlCaptureRoute {
         explanation: String,
+    },
+    /// Labs › Browser speaker names: a pairing window's address, one-time
+    /// code, and closing time.
+    BrowserPair {
+        url: String,
+        code: String,
+        expires_at_ms: u64,
     },
     /// `hex dictation stop --print` or `hex transcribe`: the transcript.
     Transcript {

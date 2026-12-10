@@ -1075,6 +1075,17 @@
       "title": "Google Meet speaker names"
     },
     {
+      "added": "2026-12-10",
+      "group": "meetings",
+      "groupTitle": "Meetings",
+      "id": "browser-speaker-names",
+      "oses": [
+        "linux"
+      ],
+      "summary": "Name remote speakers in browser calls from a manually installed Chromium extension",
+      "title": "Browser speaker names"
+    },
+    {
       "added": "2026-12-03",
       "group": "dictation",
       "groupTitle": "Dictation",

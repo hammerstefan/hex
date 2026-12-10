@@ -14,6 +14,7 @@ use serde::Serialize;
 use crate::app_settings::AppSettings;
 use crate::desktop::events::{EventLog, VoiceEvent, now_ms};
 
+mod browser;
 mod developer;
 mod dictation;
 mod discovery;
@@ -25,6 +26,11 @@ pub(crate) mod processing;
 mod streams;
 pub(crate) mod timestamps;
 mod transcriptions;
+
+pub(crate) use browser::{
+    open_pairing as open_browser_pairing, revoke_tokens as revoke_browser_tokens,
+    serve as serve_browser_speakers,
+};
 
 #[cfg(target_os = "macos")]
 pub use developer::accessibility_probe;

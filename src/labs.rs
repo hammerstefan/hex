@@ -444,7 +444,7 @@ pub fn log_launch() {
         live_text = live_text(),
         live_typing = live_typing(),
         live_chapters = crate::app_settings::meeting_live_chapters(),
-        speaker_names = crate::app_settings::meeting_speaker_names(),
+        speaker_names = crate::app_settings::speaker_names_enabled(),
         typed_text = typed_text(),
         clean_up_what_i_say = crate::app_settings::clean_up_what_i_say(),
         screen_vocabulary = crate::app_settings::screen_vocabulary(),
@@ -1036,6 +1036,21 @@ mod tests {
         assert!(!feature.on(&AppSettings::default()));
         assert_eq!(feature.on_this_os(), cfg!(target_os = "windows"));
         assert_eq!(Feature::from_name("meet-app-speaker-names"), Some(feature));
+    }
+
+    #[test]
+    fn the_browser_speaker_names_lab_is_a_linux_meetings_lab_off_by_default() {
+        let feature = Feature::BrowserSpeakerNames;
+        assert_eq!(feature.name(), "browser-speaker-names");
+        assert_eq!(feature.settings_key(), "labs.browser_speaker_names");
+        assert_eq!(feature.title(), "Browser speaker names");
+        assert_eq!(feature.group(), Group::Meetings);
+        assert_eq!(feature.audience(), Audience::Everyone);
+        assert_eq!(feature.oses(), &[Os::Linux]);
+        assert_eq!(feature.added(), 20261210);
+        assert!(!feature.on(&AppSettings::default()));
+        assert_eq!(feature.on_this_os(), cfg!(target_os = "linux"));
+        assert_eq!(Feature::from_name("browser-speaker-names"), Some(feature));
     }
 
     #[test]

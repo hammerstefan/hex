@@ -511,7 +511,7 @@ pub(in crate::meeting) fn name_transcript_timed(
         manifest,
         entries,
         entry_words,
-        crate::app_settings::meeting_speaker_names(),
+        crate::app_settings::speaker_names_enabled(),
         crate::labs::speaker_diarization(),
         None,
     )
@@ -667,7 +667,7 @@ impl LiveNames {
     }
 
     pub(in crate::meeting) fn has_pending_changes(&self, directory: &Path) -> bool {
-        crate::app_settings::meeting_speaker_names()
+        crate::app_settings::speaker_names_enabled()
             && self.evidence_reader.has_pending_changes(directory)
     }
 
@@ -681,7 +681,7 @@ impl LiveNames {
             directory,
             entries,
             entry_words,
-            crate::app_settings::meeting_speaker_names(),
+            crate::app_settings::speaker_names_enabled(),
             crate::labs::speaker_diarization(),
             None,
         )

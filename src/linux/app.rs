@@ -485,6 +485,9 @@ pub(crate) fn run(
             crate::local_api::processing::dictation_processor(processing.clone()),
         )),
     );
+    // Labs › Browser speaker names: one supervisor thread that binds the
+    // fixed loopback port while the lab is on and drops it when it turns off.
+    crate::local_api::serve_browser_speakers();
     let enable_on_launch = launch.settings.enable_on_launch;
     let mut host = LinuxDesktopHost::new(
         event_path,

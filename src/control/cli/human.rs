@@ -32,6 +32,9 @@ pub(crate) fn print(reply: ControlReply, output: Output) -> u8 {
         ControlReply::ScrawlCaptures { captures } => print!("{}", human_captures(&captures)),
         ControlReply::ScrawlCaptureDetail(detail) => print!("{}", human_capture_detail(&detail)),
         ControlReply::ScrawlCaptureRoute { explanation } => print!("{explanation}"),
+        ControlReply::BrowserPair { url, code, .. } => println!(
+            "Pairing window open for 2 minutes.\nAddress: {url}\nCode: {code}"
+        ),
         ControlReply::Transcript { text } => println!("{text}"),
         ControlReply::Error { message, .. } => eprintln!("hex: {message}"),
     }

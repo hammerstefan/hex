@@ -95,17 +95,15 @@ fn history_filters_and_order_apply_before_the_limit() {
         output.entries.iter().map(|e| e.id).collect::<Vec<_>>(),
         [3, 2]
     );
-    assert!(
-        history_output(
-            &entries,
-            &args(&["--since", "now", "--until", "1d"]),
-            HistoryRetention::Week,
-            NOW,
-            &[],
-            None
-        )
-        .is_err()
-    );
+    assert!(history_output(
+        &entries,
+        &args(&["--since", "now", "--until", "1d"]),
+        HistoryRetention::Week,
+        NOW,
+        &[],
+        None
+    )
+    .is_err());
 }
 
 #[test]
@@ -266,17 +264,15 @@ fn history_search_ranks_fuzzy_stemmed_matches_within_retention() {
         output.entries[0].snippet.as_deref(),
         Some("raw only **NEEDLE**")
     );
-    assert!(
-        history_output(
-            &entries,
-            &args(&["--search", "\"\""]),
-            HistoryRetention::Week,
-            NOW,
-            &[],
-            None
-        )
-        .is_err()
-    );
+    assert!(history_output(
+        &entries,
+        &args(&["--search", "\"\""]),
+        HistoryRetention::Week,
+        NOW,
+        &[],
+        None
+    )
+    .is_err());
     assert!(Cli::try_parse_from(["hex", "history", "--search", "x", "--oldest-first"]).is_err());
 }
 
@@ -689,24 +685,20 @@ fn meeting_chapters_list_and_select_a_chapter_in_json_and_markdown() {
     let listed = meeting_chapters_json(&roadmap, NOW, false);
     assert_eq!(listed["chapters"], serde_json::json!([]));
     assert_eq!(listed["refined"], false);
-    assert!(
-        meeting_json(&roadmap, OffsetRange::default(), NOW, false)
-            .unwrap()
-            .get("chapters")
-            .is_none()
-    );
+    assert!(meeting_json(&roadmap, OffsetRange::default(), NOW, false)
+        .unwrap()
+        .get("chapters")
+        .is_none());
     assert_eq!(
         meeting_chapter_json(&roadmap, 1, NOW, false)
             .unwrap_err()
             .to_string(),
         "Meeting 1790000500000-1002 has no chapters."
     );
-    assert!(
-        !plain
-            .markdown(&roadmap.id, OffsetRange::default(), NOW)
-            .unwrap()
-            .contains("## Chapters")
-    );
+    assert!(!plain
+        .markdown(&roadmap.id, OffsetRange::default(), NOW)
+        .unwrap()
+        .contains("## Chapters"));
 }
 
 #[test]
@@ -806,18 +798,16 @@ fn subtitles_follow_the_range_and_need_the_labs_toggle() {
         Some(SubtitleFormat::Vtt)
     );
     assert!(Cli::try_parse_from(["hex", "meetings", "show", "latest", "--srt"]).is_ok());
-    assert!(
-        Cli::try_parse_from([
-            "hex",
-            "meetings",
-            "show",
-            "latest",
-            "--vtt",
-            "--chapter",
-            "1"
-        ])
-        .is_ok()
-    );
+    assert!(Cli::try_parse_from([
+        "hex",
+        "meetings",
+        "show",
+        "latest",
+        "--vtt",
+        "--chapter",
+        "1"
+    ])
+    .is_ok());
     for conflict in [["--srt", "--vtt"], ["--srt", "--json"], ["--vtt", "--md"]] {
         let command = ["hex", "meetings", "show", "latest"]
             .into_iter()
@@ -948,24 +938,22 @@ fn meetings_search_with_meeting_flag_scopes_to_that_meeting() {
 
     // Unknown meeting id fails clearly instead of searching everything.
     let mut missing = Vec::new();
-    assert!(
-        meetings_to(
-            &root,
-            &MeetingsCommand::Search {
-                query: "cron".into(),
-                meeting: Some("does-not-exist".into()),
-                since: None,
-                until: None,
-                limit: 10,
-                tag: None,
-                json: false,
-            },
-            NOW,
-            false,
-            &mut missing,
-        )
-        .is_err()
-    );
+    assert!(meetings_to(
+        &root,
+        &MeetingsCommand::Search {
+            query: "cron".into(),
+            meeting: Some("does-not-exist".into()),
+            since: None,
+            until: None,
+            limit: 10,
+            tag: None,
+            json: false,
+        },
+        NOW,
+        false,
+        &mut missing,
+    )
+    .is_err());
 
     // `latest` resolves like `meetings show latest`.
     let mut latest = Vec::new();

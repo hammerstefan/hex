@@ -605,6 +605,15 @@ pub fn meeting_speaker_names() -> bool {
         && MEETING_SPEAKER_NAMES.load(Ordering::Acquire)
 }
 
+/// Whether a meeting may be named from what a call app showed: the native
+/// speaker reader on macOS and Windows, or the browser extension on Linux
+/// (Labs › Browser speaker names). Every naming caller asks this one
+/// question, so the evidence producer and the pass that reads its evidence
+/// cannot disagree.
+pub fn speaker_names_enabled() -> bool {
+    meeting_speaker_names() || (cfg!(target_os = "linux") && crate::labs::browser_speaker_names())
+}
+
 /// Meetings › Settings' Live chapters, as last applied (`meetings.live_chapters`,
 /// while Meetings is not locked by policy).
 pub fn meeting_live_chapters() -> bool {

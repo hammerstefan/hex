@@ -111,6 +111,11 @@ pub use recording::recording;
 pub use retention::audio_expired;
 pub use retention::{expire, expire_audio, list, retention_for};
 pub use speakers::{Label, Labels, SpeakerName, Speakers, Tracks, VoiceCluster};
+use speakers::browser::ActiveMeeting as BrowserMeeting;
+pub(crate) use speakers::browser::{
+    Appended as BrowserAppended, ObservationSample as BrowserObservation,
+    append as append_browser_observations,
+};
 #[cfg(test)]
 pub use speakers::{NameSource, SpeakerId};
 pub use transcript::{TranscriptReader, final_progress};
@@ -586,6 +591,17 @@ pub fn record(
                 }
             };
         let capture_clock = Instant::now();
+        // Labs › Browser speaker names: the recording a browser extension's
+        // looks may add evidence to, on the same clock as the transcript.
+        // Dropped when capture stops, so a final naming pass never races a
+        // new observation.
+        let capture_wall_ms = now_ms();
+        let browser_meeting = BrowserMeeting::start(
+            &meeting_dir,
+            manifest.app.clone(),
+            capture_wall_ms,
+            first_audio.clone(),
+        );
         let sleep_prevention = crate::audio::idle_sleep::prevent_sleep();
         let sink = |source, drops: &Arc<AtomicU64>| capture::PacketSink {
             source,
@@ -669,6 +685,7 @@ pub fn record(
         drop(sleep_prevention);
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         drop(speaker_reader);
+        drop(browser_meeting);
 
         manifest.ended_at_ms = Some(now_ms());
         manifest.duration_ms = Some(started.elapsed().as_millis() as u64);

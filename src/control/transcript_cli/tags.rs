@@ -5,10 +5,10 @@
 use std::io::Write;
 
 use clap::Subcommand;
-use color_eyre::eyre::{Result, eyre};
+use color_eyre::eyre::{eyre, Result};
 
 use crate::meeting::query::Library;
-use crate::meeting::tags::{MAX_TAGS, normalize, normalize_tag, same_tag, set_tags_in};
+use crate::meeting::tags::{normalize, normalize_tag, same_tag, set_tags_in, MAX_TAGS};
 
 #[derive(Subcommand, Debug)]
 pub enum TagsCommand {

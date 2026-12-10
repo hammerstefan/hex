@@ -17,6 +17,7 @@ mod airpods_direct;
 mod airpods_stereo;
 mod backup_microphone;
 mod bluetooth_warm;
+mod browser_speakers;
 mod calls;
 mod chinese_output;
 mod classic_indicator;
@@ -474,6 +475,7 @@ pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str,
         .chain(cohere_v2::TRANSLATIONS)
         .chain(classic_indicator::TRANSLATIONS)
         .chain(meet_app::TRANSLATIONS)
+        .chain(browser_speakers::TRANSLATIONS)
         .chain(bluetooth_warm::TRANSLATIONS)
         .chain(dictation_mic::TRANSLATIONS)
         .chain(backup_microphone::TRANSLATIONS)

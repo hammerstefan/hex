@@ -114,6 +114,7 @@ impl Feature {
             Self::ClassicIndicator => "Classic indicator",
             Self::RiseAndFallSounds => "Rise and fall sounds",
             Self::MeetAppSpeakerNames => "Google Meet speaker names",
+            Self::BrowserSpeakerNames => "Browser speaker names",
             Self::KeepBluetoothMicWarm => "Keep Bluetooth microphone warm",
             Self::DictationMic => "Pick the microphone from the CLI",
             Self::BackupMicrophone => "Backup microphone",
@@ -444,6 +445,9 @@ impl Feature {
             }
             Self::MeetAppSpeakerNames => {
                 "Name remote speakers in calls you take in the installed Google Meet app, from who its window shows speaking"
+            }
+            Self::BrowserSpeakerNames => {
+                "Name remote speakers in browser calls from a manually installed Chromium extension"
             }
             Self::KeepBluetoothMicWarm => {
                 "Keep a Bluetooth headset's microphone open between dictations so recording starts right away. Headset audio stays in call quality while it's open."

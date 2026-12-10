@@ -345,6 +345,11 @@ pub struct LabsSettings {
     /// Slack, and names remote speakers (Windows; Labs › Google Meet
     /// speaker names).
     pub meet_app_speaker_names: bool,
+    /// While a meeting records a browser call, Hex listens on a fixed
+    /// loopback port for a manually installed Chromium extension that shows
+    /// who is on the call and who is speaking, and names remote speakers
+    /// (Linux; Labs › Browser speaker names).
+    pub browser_speaker_names: bool,
     /// The local API names the meeting being recorded in `hex status` and
     /// streams its start, stop, transcribing, discard, and failure on
     /// `GET /meetings/events?events=lifecycle` (every OS; Labs › Meeting
@@ -764,6 +769,7 @@ impl Default for LabsSettings {
             meeting_microphone_mute: false,
             hide_meeting_menu_bar_timer: false,
             meet_app_speaker_names: false,
+            browser_speaker_names: false,
             meeting_lifecycle_events: false,
             meeting_tags: false,
             meeting_retranscribe: false,
