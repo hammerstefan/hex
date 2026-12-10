@@ -1375,7 +1375,7 @@ pub(super) const NEEDS: &[(&str, &str)] = &[
     ("meetings.calendar.", "calendar"),
     ("meetings.speaker_names", "meeting_speaker_names"),
     ("labs.meet_app_speaker_names", "meeting_speaker_names"),
-    ("labs.browser_speaker_names", "meeting_speaker_names"),
+    ("labs.browser_speaker_names", "meetings"),
     ("meetings.", "meetings"),
     ("labs.meeting_shortcut", "meetings"),
     ("labs.meeting_lifecycle_events", "meetings"),

@@ -190,4 +190,23 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn the_browser_speaker_names_lab_is_writable_on_linux() {
+        let capabilities = |name: &str| capability(Os::Linux, name);
+        let features = |feature: Feature| feature.oses().contains(&Os::Linux);
+        let env = Environment {
+            os: Os::Linux,
+            dev_build: false,
+            policy: Policy::default(),
+            capability: &capabilities,
+            feature_on_os: &features,
+        };
+        let key = keys()
+            .find(|key| key.key == "labs.browser_speaker_names")
+            .unwrap();
+        let access = setting_access(key, &env);
+        assert!(access.supported);
+        assert!(access.writable);
+    }
 }
