@@ -1614,7 +1614,7 @@ mod tests {
             .send(meeting::RecordingUpdate::Transcribing)
             .unwrap();
         let mut active = Some(active);
-        let mut browser = BrowserWatch::new(ContextSnapshot::capture_for_meeting);
+        let mut browser = BrowserWatch::new(|_, _| Ok(ContextSnapshot::default()));
         poll_recording(&mut active, &mut detector, &mut browser, &events).unwrap();
         assert!(matches!(read.try_recv(), Ok(ControllerEvent::Transcribing)));
         assert!(read.try_recv().is_err());
@@ -2185,7 +2185,7 @@ mod tests {
 
     #[test]
     fn a_slow_tab_query_never_holds_up_the_loop() {
-        fn slow(_: &str) -> Result<ContextSnapshot> {
+        fn slow(_: &str, _: i32) -> Result<ContextSnapshot> {
             thread::sleep(Duration::from_millis(400));
             Ok(banshee_tab())
         }
@@ -2215,7 +2215,7 @@ mod tests {
     fn a_snoozed_or_non_browser_application_is_not_queried() {
         use std::sync::atomic::AtomicUsize;
         static QUERIES: AtomicUsize = AtomicUsize::new(0);
-        fn counted(_: &str) -> Result<ContextSnapshot> {
+        fn counted(_: &str, _: i32) -> Result<ContextSnapshot> {
             QUERIES.fetch_add(1, Ordering::SeqCst);
             Ok(banshee_tab())
         }
@@ -2242,7 +2242,7 @@ mod tests {
     fn a_reset_drops_the_answer_in_flight_without_starting_a_second_query() {
         use std::sync::atomic::AtomicUsize;
         static QUERIES: AtomicUsize = AtomicUsize::new(0);
-        fn slow(_: &str) -> Result<ContextSnapshot> {
+        fn slow(_: &str, _: i32) -> Result<ContextSnapshot> {
             QUERIES.fetch_add(1, Ordering::SeqCst);
             thread::sleep(Duration::from_millis(400));
             Ok(banshee_tab())
@@ -2265,7 +2265,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_dated_by_when_its_query_finished() {
-        fn quick(_: &str) -> Result<ContextSnapshot> {
+        fn quick(_: &str, _: i32) -> Result<ContextSnapshot> {
             Ok(banshee_tab())
         }
         let mut probe = TabProbe::new(quick);
@@ -2284,7 +2284,7 @@ mod tests {
     fn tab_queries_back_off_after_the_first_thirty_seconds_and_reset() {
         use std::sync::atomic::AtomicUsize;
         static QUERIES: AtomicUsize = AtomicUsize::new(0);
-        fn counted(_: &str) -> Result<ContextSnapshot> {
+        fn counted(_: &str, _: i32) -> Result<ContextSnapshot> {
             QUERIES.fetch_add(1, Ordering::SeqCst);
             Ok(banshee_tab())
         }
@@ -2342,7 +2342,7 @@ mod tests {
 
     #[test]
     fn a_watched_page_is_queried_every_two_seconds_instead_of_backing_off() {
-        fn counted(_: &str) -> Result<ContextSnapshot> {
+        fn counted(_: &str, _: i32) -> Result<ContextSnapshot> {
             Ok(banshee_tab())
         }
         let mut probe = TabProbe::new(counted);
@@ -2387,7 +2387,7 @@ mod tests {
 
     #[test]
     fn a_cold_tab_query_then_its_answer_leads_to_a_banshee_offer() {
-        fn banshee(_: &str) -> Result<ContextSnapshot> {
+        fn banshee(_: &str, _: i32) -> Result<ContextSnapshot> {
             thread::sleep(Duration::from_millis(300));
             Ok(banshee_tab())
         }
@@ -2641,7 +2641,7 @@ mod tests {
     #[test]
     fn tab_probe_reuses_persistent_worker_thread_across_queries() {
         static THREADS: std::sync::Mutex<Vec<thread::ThreadId>> = std::sync::Mutex::new(Vec::new());
-        fn record_thread(_: &str) -> Result<ContextSnapshot> {
+        fn record_thread(_: &str, _: i32) -> Result<ContextSnapshot> {
             THREADS.lock().unwrap().push(thread::current().id());
             Ok(banshee_tab())
         }

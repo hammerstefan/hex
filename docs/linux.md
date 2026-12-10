@@ -131,9 +131,14 @@ token, and turning the lab off closes the listener. Use `127.0.0.1`, never
 
 Chromium may show a developer-mode extension warning at startup. Updating the
 extension means replacing its files and clicking **Reload** on
-`chrome://extensions`; the directory must stay in place. The first meeting with
-evidence may download Hex's CAM++ voiceprint model (about 28 MB, SHA-256
-verified); names still work from the floor alone while it downloads.
+`chrome://extensions`; the directory must stay in place. Hex finds the browser
+that holds the microphone through the accessibility bus, so a Wayland session
+needs no XWayland and no `--ozone-platform=x11`; Chromium needs
+`--force-renderer-accessibility` (or a running screen reader) for its pages to
+appear there. Firefox exposes its pages whenever the accessibility bus is up.
+The first meeting with evidence may download Hex's CAM++ voiceprint model
+(about 28 MB, SHA-256 verified); names still work from the floor alone while it
+downloads.
 
 ## One Hex Process
 

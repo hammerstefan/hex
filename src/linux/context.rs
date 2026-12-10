@@ -41,6 +41,29 @@ pub(crate) fn capture(read_page: bool) -> ContextSnapshot {
     begin_capture(read_page).finish()
 }
 
+/// The browser's page while it holds the microphone, for meeting detection.
+/// GNOME and KDE Wayland name no focused window; the microphone still names
+/// the browser's process, and its accessible windows carry their pages'
+/// addresses. Falls back to the focused window where a display server names
+/// one.
+pub(crate) fn capture_for_meeting_for_process(pid: i32, application: &str) -> ContextSnapshot {
+    if crate::linux::session::LinuxSession::detect().is_wayland()
+        && wayland_focused_window().is_none()
+        && let Some(pages) = crate::linux::atspi::browser_pages(pid)
+    {
+        let (browser_url, window_title) = crate::meeting::detection::call_page(&pages);
+        if browser_url.is_some() || window_title.is_some() {
+            return ContextSnapshot {
+                application: Some(application.to_string()),
+                browser_url,
+                window_title,
+                ..Default::default()
+            };
+        }
+    }
+    capture(true)
+}
+
 #[derive(Default)]
 pub(crate) struct PendingContext {
     snapshot: ContextSnapshot,

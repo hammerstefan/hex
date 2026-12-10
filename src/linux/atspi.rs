@@ -6,12 +6,19 @@
 //! Chromium browsers only with `--force-renderer-accessibility` or a
 //! running screen reader. Every call is bounded, so a hung application
 //! costs at most the deadline.
+//!
+//! Where the display server names no focused window (GNOME and KDE
+//! Wayland), [`browser_pages`] reads the pages of the browser that holds
+//! the microphone instead: its process is known, and the accessibility bus
+//! names its windows without the compositor's help.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use url::Url;
 use zbus::{Connection, OwnedObjectPath, OwnedVariant};
+
+use crate::dictation::browser_page::BrowserPages;
 
 const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
@@ -25,6 +32,9 @@ const MATCH_ANY: i32 = 2;
 const SORT_CANONICAL: u32 = 1;
 const CALL_TIMEOUT: Duration = Duration::from_millis(150);
 const DEADLINE: Duration = Duration::from_millis(400);
+/// One browser's pages for meeting detection: off the controller thread,
+/// so it may read a few windows and their documents.
+const BROWSER_DEADLINE: Duration = Duration::from_millis(700);
 
 type Reference = (String, OwnedObjectPath);
 
@@ -72,6 +82,115 @@ pub(crate) fn focused_window(hint: &WindowHint) -> Option<AccessibleWindow> {
             .ok()
             .flatten()
     })
+}
+
+/// The web pages the browser owning process `pid` shows, read from the
+/// accessibility bus. The microphone's stream may belong to a child of the
+/// window's own process (Chromium's audio service is), so the app is the
+/// one whose process is `pid` or an ancestor of it. `None` without an
+/// accessibility bus, or when no window of that app shows a page.
+pub(crate) fn browser_pages(pid: i32) -> Option<BrowserPages> {
+    let ancestors = process_ancestors(pid)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    runtime.block_on(async {
+        tokio::time::timeout(BROWSER_DEADLINE, read_browser_pages(&ancestors))
+            .await
+            .ok()
+            .flatten()
+    })
+}
+
+/// `pid` and its ancestors, up to the session's first process. The browser
+/// that holds the microphone can be any of them: its window belongs to the
+/// top process, while the audio stream belongs to a child.
+fn process_ancestors(pid: i32) -> Option<Vec<u32>> {
+    let mut current = u32::try_from(pid).ok().filter(|pid| *pid > 1);
+    let mut ancestors = Vec::new();
+    while let Some(pid) = current {
+        if pid <= 1 || ancestors.len() >= 16 {
+            break;
+        }
+        ancestors.push(pid);
+        current = parent_process_id(pid);
+    }
+    (!ancestors.is_empty()).then_some(ancestors)
+}
+
+fn parent_process_id(pid: u32) -> Option<u32> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    status.lines().find_map(|line| {
+        line.strip_prefix("PPid:")?
+            .trim()
+            .parse()
+            .ok()
+            .filter(|parent| *parent > 0)
+    })
+}
+
+async fn read_browser_pages(ancestors: &[u32]) -> Option<BrowserPages> {
+    let session = Connection::session().await.ok()?;
+    let address: String = call(
+        &session,
+        "org.a11y.Bus",
+        "/org/a11y/bus",
+        "org.a11y.Bus",
+        "GetAddress",
+        &(),
+    )
+    .await?;
+    let bus = zbus::connection::Builder::address(address.as_str())
+        .build()
+        .await
+        .ok()?;
+    let applications: Vec<Reference> =
+        call(&bus, REGISTRY, ROOT, ACCESSIBLE, "GetChildren", &()).await?;
+    let pids =
+        futures_util::future::join_all(applications.iter().map(|(name, _)| process_id(&bus, name)))
+            .await;
+    // The nearest ancestor registered on the bus owns the window: the audio
+    // service's parent is the browser, and a terminal the browser was
+    // launched from must not be read in its place.
+    let mut matched: Option<(usize, &Reference)> = None;
+    for (application, pid) in applications.iter().zip(pids) {
+        let position = pid.and_then(|pid| ancestors.iter().position(|ancestor| *ancestor == pid));
+        let Some(position) = position else {
+            continue;
+        };
+        if matched.is_none_or(|(nearest, _)| position < nearest) {
+            matched = Some((position, application));
+        }
+    }
+    let (_, (name, root)) = matched?;
+    let windows = read_app_windows(&bus, name, root).await;
+    let mut pages = BrowserPages::default();
+    for (title, urls) in windows {
+        pages.push_title(title);
+        for url in urls {
+            pages.push_url(Some(url.to_string()));
+        }
+    }
+    (!pages.urls.is_empty() || !pages.titles.is_empty()).then_some(pages)
+}
+
+/// One application's windows as their titles and showing web documents'
+/// addresses.
+async fn read_app_windows(
+    bus: &Connection,
+    name: &str,
+    root: &OwnedObjectPath,
+) -> Vec<(Option<String>, Vec<Url>)> {
+    let windows: Vec<Reference> = call(bus, name, root.as_str(), ACCESSIBLE, "GetChildren", &())
+        .await
+        .unwrap_or_default();
+    futures_util::future::join_all(windows.iter().map(|window| async move {
+        let title = accessible_name(bus, &window.0, &window.1).await;
+        let urls = page_urls(bus, window).await;
+        (title, urls)
+    }))
+    .await
 }
 
 async fn read_window(hint: &WindowHint) -> Option<AccessibleWindow> {
@@ -189,8 +308,13 @@ async fn accessible_name(bus: &Connection, name: &str, path: &OwnedObjectPath) -
 }
 
 /// The first showing web document's http(s) address.
-async fn page_url(bus: &Connection, (name, window): &Reference) -> Option<Url> {
-    let documents: Vec<Reference> = call(
+async fn page_url(bus: &Connection, reference: &Reference) -> Option<Url> {
+    page_urls(bus, reference).await.into_iter().next()
+}
+
+/// The showing web documents' http(s) addresses, the most likely first.
+async fn page_urls(bus: &Connection, (name, window): &Reference) -> Vec<Url> {
+    let documents: Vec<Reference> = match call(
         bus,
         name,
         window.as_str(),
@@ -198,7 +322,12 @@ async fn page_url(bus: &Connection, (name, window): &Reference) -> Option<Url> {
         "GetMatches",
         &(document_rule(), SORT_CANONICAL, 8_i32, true),
     )
-    .await?;
+    .await
+    {
+        Some(documents) => documents,
+        None => return Vec::new(),
+    };
+    let mut urls = Vec::new();
     for (document_name, document) in documents {
         let attributes: HashMap<String, String> = call(
             bus,
@@ -210,11 +339,13 @@ async fn page_url(bus: &Connection, (name, window): &Reference) -> Option<Url> {
         )
         .await
         .unwrap_or_default();
-        if let Some(url) = web_url(&attributes) {
-            return Some(url);
+        if let Some(url) = web_url(&attributes)
+            && !urls.contains(&url)
+        {
+            urls.push(url);
         }
     }
-    None
+    urls
 }
 
 fn document_rule() -> MatchRule {
@@ -282,6 +413,28 @@ mod tests {
         assert!(has_state(&[1 << STATE_ACTIVE, 0], STATE_ACTIVE));
         assert!(!has_state(&[1 << STATE_SHOWING], STATE_ACTIVE));
         assert!(!has_state(&[], STATE_ACTIVE));
+    }
+
+    #[test]
+    fn a_process_is_its_first_ancestor_and_the_chain_reaches_up() {
+        let pid = std::process::id();
+        if pid <= 1 {
+            return;
+        }
+        let ancestors = process_ancestors(pid as i32).expect("the test process has ancestors");
+        assert_eq!(ancestors.first().copied(), Some(pid));
+        assert_eq!(
+            ancestors.get(1).copied(),
+            Some(std::os::unix::process::parent_id())
+        );
+        assert!(ancestors.iter().all(|pid| *pid > 1));
+    }
+
+    #[test]
+    fn the_kernel_and_nonsense_pids_have_no_ancestors() {
+        assert_eq!(process_ancestors(0), None);
+        assert_eq!(process_ancestors(-1), None);
+        assert_eq!(process_ancestors(1), None);
     }
 
     #[test]

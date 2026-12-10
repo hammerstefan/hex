@@ -34,7 +34,10 @@ pub(super) const TAB_QUERY_WATCH: Duration = Duration::from_secs(2);
 /// browser shows.
 pub(super) const TAB_QUERY_MAX_AGE: Duration = Duration::from_secs(5);
 
-pub(super) type TabQuery = fn(&str) -> Result<ContextSnapshot>;
+/// A browser's page, read from its application key and the process that
+/// holds the microphone. On Linux the process names the browser's accessible
+/// windows where the display server names no focused one.
+pub(super) type TabQuery = fn(&str, i32) -> Result<ContextSnapshot>;
 
 /// A page and when its query finished.
 type Answer = Option<(ContextSnapshot, Instant)>;
@@ -42,6 +45,7 @@ type Answer = Option<(ContextSnapshot, Instant)>;
 struct WorkerJob {
     query: TabQuery,
     bundle_id: String,
+    pid: i32,
     reply: SyncSender<Answer>,
 }
 
@@ -87,7 +91,7 @@ impl TabProbe {
                 .name("meeting-browser-tabs".into())
                 .spawn(move || {
                     while let Ok(job) = rx.recv() {
-                        let answer = (job.query)(&job.bundle_id)
+                        let answer = (job.query)(&job.bundle_id, job.pid)
                             .map_err(|error| {
                                 tracing::debug!(%error, "could not read the browser's tabs")
                             })
@@ -106,9 +110,10 @@ impl TabProbe {
     /// The browser's newest answered page, or nothing yet. When `watching` is
     /// true (a recording watches its page for another call under Stop when the
     /// call ends), queries run every [`TAB_QUERY_WATCH`] instead of backing off.
-    pub(super) fn page(
+    fn page_of(
         &mut self,
         bundle_id: &str,
+        pid: i32,
         now: Instant,
         watching: bool,
     ) -> ContextSnapshot {
@@ -142,6 +147,7 @@ impl TabProbe {
                 tx.try_send(WorkerJob {
                     query,
                     bundle_id: bundle_id.to_string(),
+                    pid,
                     reply,
                 })
                 .is_ok()
@@ -165,6 +171,16 @@ impl TabProbe {
             }
             _ => ContextSnapshot::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn page(
+        &mut self,
+        bundle_id: &str,
+        now: Instant,
+        watching: bool,
+    ) -> ContextSnapshot {
+        self.page_of(bundle_id, 0, now, watching)
     }
 
     /// Nothing is watched: an answer, finished or still being read, must not
@@ -247,7 +263,9 @@ impl BrowserWatch {
             return ContextSnapshot::default();
         }
         let now = Instant::now();
-        let page = self.probe.page(&application.bundle_id, now, false);
+        let page = self
+            .probe
+            .page_of(&application.bundle_id, application.pid, now, false);
         self.memory.recall(application, page, now)
     }
 
@@ -263,18 +281,30 @@ impl BrowserWatch {
         if !application.is_browser() {
             return ContextSnapshot::default();
         }
-        self.probe
-            .page(&application.bundle_id, Instant::now(), true)
+        self.probe.page_of(
+            &application.bundle_id,
+            application.pid,
+            Instant::now(),
+            true,
+        )
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn default_meeting_tab_query(canonical_bundle_id: &str) -> Result<ContextSnapshot> {
+#[cfg(target_os = "linux")]
+fn default_meeting_tab_query(canonical_bundle_id: &str, pid: i32) -> Result<ContextSnapshot> {
+    Ok(crate::linux::context::capture_for_meeting_for_process(
+        pid,
+        canonical_bundle_id,
+    ))
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
+fn default_meeting_tab_query(canonical_bundle_id: &str, _pid: i32) -> Result<ContextSnapshot> {
     ContextSnapshot::capture_for_meeting(canonical_bundle_id)
 }
 
 #[cfg(target_os = "macos")]
-fn default_meeting_tab_query(canonical_bundle_id: &str) -> Result<ContextSnapshot> {
+fn default_meeting_tab_query(canonical_bundle_id: &str, _pid: i32) -> Result<ContextSnapshot> {
     macos::capture_for_meeting_in_process(canonical_bundle_id)
 }
 

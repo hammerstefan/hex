@@ -640,7 +640,8 @@ fn is_browser_application(application_lower: &str) -> bool {
         || application_lower == "zen"
         || application_lower.starts_with("zen ")
         || [
-            "brave", "chrome", "safari", "firefox", "edge", "vivaldi", "helium", "ardia",
+            "brave", "chrome", "chromium", "safari", "firefox", "edge", "vivaldi", "helium",
+            "ardia",
         ]
         .iter()
         .any(|browser| application_lower.contains(browser))
@@ -660,7 +661,7 @@ fn context_matches_browser(
     let lower = foreground.to_ascii_lowercase();
     match canonical_bundle {
         "com.brave.Browser" => lower.contains("brave"),
-        "com.google.Chrome" => lower.contains("chrome"),
+        "com.google.Chrome" => lower.contains("chrome") || lower.contains("chromium"),
         "com.apple.Safari" => lower.contains("safari"),
         "org.mozilla.firefox" => lower.contains("firefox"),
         "com.microsoft.edgemac" => lower.contains("edge"),
@@ -777,6 +778,7 @@ pub(crate) const BROWSER_TITLE_SUFFIXES: &[&str] = &[
     " - Brave",
     " - Brave Browser",
     " - Google Chrome",
+    " - Chromium",
     " — Mozilla Firefox",
     " - Microsoft Edge",
     " - Safari",
@@ -1896,6 +1898,38 @@ mod tests {
         let single_profile = normalize_window_title("Meet - Design sync - Microsoft Edge");
         assert_eq!(single_profile, "Meet - Design sync");
         assert_eq!(clean_google_meet_title(&single_profile), "Design sync");
+    }
+
+    #[test]
+    fn a_chromium_window_title_loses_the_browser_s_own_name() {
+        assert_eq!(
+            clean_google_meet_title("Meet - Design sync - Chromium"),
+            "Design sync"
+        );
+        // Linux names Chromium's window, not its tab: the landing page is
+        // "Meet - Chromium", which is not a call.
+        assert!(!is_google_meet_call_title("Meet - Chromium"));
+    }
+
+    #[test]
+    fn a_linux_chromium_process_names_its_meet_call() {
+        let chromium = ActiveMicrophoneApplication {
+            pid: 7,
+            bundle_id: "chromium".into(),
+            name: "Chromium".into(),
+        };
+        let call = candidate_from_microphone(
+            &chromium,
+            &context(
+                "chromium",
+                Some("https://meet.google.com/abc-defg-hij"),
+                "Meet - Design sync - Chromium",
+            ),
+        )
+        .unwrap();
+        assert_eq!(call.source, MeetingSource::GoogleMeet);
+        assert_eq!(call.site.as_deref(), Some("meet.google.com"));
+        assert_eq!(call.title, "Design sync");
     }
 
     #[test]
