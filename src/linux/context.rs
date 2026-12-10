@@ -10,14 +10,14 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use wayland_client::backend::ObjectId;
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
+use wayland_client::{event_created_child, Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_handle_v1::{
     self, ZwlrForeignToplevelHandleV1,
 };
 use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_manager_v1::{
-    self, EVT_TOPLEVEL_OPCODE, ZwlrForeignToplevelManagerV1,
+    self, ZwlrForeignToplevelManagerV1, EVT_TOPLEVEL_OPCODE,
 };
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, Window};
@@ -80,7 +80,11 @@ impl PendingContext {
 /// and never looks up a later foreground window from the output queue.
 pub(crate) fn begin_capture(read_page: bool) -> PendingContext {
     let window = if crate::linux::session::LinuxSession::detect().is_wayland() {
-        wayland_focused_window()
+        // GNOME and KDE report no foreign toplevel. An XWayland window
+        // (for example a browser launched with `--ozone-platform=x11`) is
+        // still the X server's active window, so fall back to it rather
+        // than losing the context entirely.
+        wayland_focused_window().or_else(x11_focused_window)
     } else {
         x11_focused_window()
     };

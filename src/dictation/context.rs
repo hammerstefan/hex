@@ -1,18 +1,18 @@
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 #[cfg(target_os = "macos")]
 use std::time::Instant;
 
+#[cfg(any(target_os = "macos", test))]
+use color_eyre::eyre::eyre;
 use color_eyre::eyre::Result;
 #[cfg(target_os = "macos")]
 use color_eyre::eyre::WrapErr;
-#[cfg(any(target_os = "macos", test))]
-use color_eyre::eyre::eyre;
 use url::Url;
 
 use crate::dictation::caret_text::CaretText;
@@ -441,7 +441,12 @@ impl ContextSnapshot {
         crate::windows::context::capture_for_meeting(canonical_bundle_id)
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    pub fn capture_for_meeting(_canonical_bundle_id: &str) -> Result<Self> {
+        Ok(crate::linux::context::capture(true))
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     pub fn capture_for_meeting(_canonical_bundle_id: &str) -> Result<Self> {
         Ok(Self::default())
     }
@@ -1148,11 +1153,9 @@ mod tests {
             Some("Brave Browser")
         );
         assert!(ScriptableBrowser::from_bundle_id("org.mozilla.firefox").is_none());
-        assert!(
-            SCRIPTABLE_BROWSERS
-                .windows(2)
-                .all(|pair| pair[0].bundle_id < pair[1].bundle_id)
-        );
+        assert!(SCRIPTABLE_BROWSERS
+            .windows(2)
+            .all(|pair| pair[0].bundle_id < pair[1].bundle_id));
     }
 
     #[test]
