@@ -99,11 +99,12 @@ Hex's signed updater owns only the direct-install layout below.
 With **Labs › Browser speaker names** on (`labs.browser_speaker_names`, off by
 default), a meeting that records a call in a browser is named from a manually
 installed Chromium extension. Hex listens on `http://127.0.0.1:49731` while
-the lab is on; the extension posts who a Google Meet call shows on the call
-and who it marks speaking. Hex maps those looks onto the recording clock and
-runs the same naming pass as the native macOS and Windows reader. With the lab
-off, the port is closed and naming is unchanged. Google Meet is the first
-adapter; Teams and Zoom web are later.
+the lab is on; the extension posts who a Google Meet call or a Zoom web call
+shows on the call and who it marks speaking. Hex maps those looks onto the
+recording clock and runs the same naming pass as the native macOS and Windows
+reader. With the lab off, the port is closed and naming is unchanged. Google
+Meet and the Zoom web client are covered; Teams and the Zoom desktop app are
+not.
 
 The extension is in the `hex-extensions` repository. Snap Chromium can load it
 unpacked only from a visible, user-owned directory: the snap's `home`
