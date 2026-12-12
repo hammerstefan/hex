@@ -871,6 +871,9 @@ fn rows(ui: &Ui) -> Vec<Row> {
         rows.push(row(Feature::TypedText, Some(&KEYBOARD)));
         rows.push(row(Feature::GnomeMeetingCapsules, None));
         rows.push(row(Feature::GnomeAnnotate, None));
+        // Reads the focused app from the Hex Focus Bridge extension over the
+        // session bus; no other OS has the bridge.
+        rows.push(row(Feature::GnomeFocus, None));
         // Wayland's ScreenCast keeps one remembered screen; this one asks for
         // the monitor under the pointer at each screen capture.
         rows.push(row(Feature::AnnotatePointerScreen, None));
@@ -1404,6 +1407,24 @@ mod tests {
         TranscriptionModelId::Custom(
             CustomModelId::parse("custom-0123456789abcdef").expect("a custom id"),
         )
+    }
+
+    /// The GNOME focus lab draws a card in Dictation on Linux. The store's
+    /// rows are hand-written, so a lab the registry knows but no row names is
+    /// invisible in Settings, search, and What's new.
+    #[test]
+    fn the_gnome_focus_lab_has_a_dictation_card_on_linux() {
+        let mut ui = Ui::with(
+            crate::app_settings::AppSettings::default(),
+            super::super::Service::Fixture(Vec::new()),
+        );
+        ui.platform.caps = super::super::platform::Capabilities::LINUX;
+        let feature = offered_labs(&ui)
+            .into_iter()
+            .find(|(feature, _)| *feature == crate::labs::Feature::GnomeFocus)
+            .map(|(feature, _)| feature)
+            .expect("GNOME focus has a card on Linux");
+        assert_eq!(feature.group(), crate::labs::Group::Dictation);
     }
 
     /// Typing in a lab's field saves after a short pause; the save leaves the

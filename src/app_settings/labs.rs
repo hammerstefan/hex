@@ -116,6 +116,11 @@ pub struct LabsSettings {
     /// protocol where it offers it, else the shortcuts portal (Linux; Labs ›
     /// Compositor shortcuts).
     pub compositor_shortcuts: bool,
+    /// Reads the focused application from the Hex Focus Bridge GNOME
+    /// extension over the session bus, so automatic per-application Modes
+    /// work on GNOME Wayland (Linux; Labs › GNOME focus). Off, nothing is
+    /// asked of the bridge.
+    pub gnome_focus: bool,
     /// The mode's OpenCode rewrite reads the text around the cursor as
     /// context (macOS); password fields are never read.
     pub cursor_context: bool,
@@ -651,6 +656,7 @@ impl Default for LabsSettings {
             faster_live_text: false,
             live_typing: false,
             compositor_shortcuts: false,
+            gnome_focus: false,
             cursor_context: false,
             mouse_shortcuts: false,
             cancel_any_mode: false,

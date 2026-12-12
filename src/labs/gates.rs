@@ -121,6 +121,14 @@ pub fn browser_speaker_names() -> bool {
     feature_on(Feature::BrowserSpeakerNames)
 }
 
+/// Labs › GNOME focus: read the focused application from the Hex Focus
+/// Bridge extension over the session bus, so Modes can follow the app on
+/// GNOME Wayland (Linux; read as the capture context snapshot is built).
+#[allow(dead_code)] // The capture context reads this next (hex-extensions#4).
+pub fn gnome_focus() -> bool {
+    feature_on(Feature::GnomeFocus)
+}
+
 /// Labs › Hide meeting timer in menu bar: while a meeting records on macOS,
 /// omit the elapsed-time text beside Hex's recording icon in the menu bar
 /// (read on each status-item refresh, so toggling takes effect at once).

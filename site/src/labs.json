@@ -1276,6 +1276,17 @@
       ],
       "summary": "On Wayland desktops that offer it, such as Hyprland, the desktop binds the exact keys you record, without a config edit",
       "title": "Compositor shortcuts"
+    },
+    {
+      "added": "2026-12-12",
+      "group": "dictation",
+      "groupTitle": "Dictation",
+      "id": "gnome-focus",
+      "oses": [
+        "linux"
+      ],
+      "summary": "Use the Hex Focus Bridge GNOME extension to tell which application is in front, so Modes can switch by app on GNOME Wayland",
+      "title": "GNOME focus"
     }
   ]
 }

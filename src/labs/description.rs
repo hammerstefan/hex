@@ -318,6 +318,9 @@ impl Feature {
             Self::BrowserSpeakerNames => {
                 "While a meeting records a browser call, Hex listens on a fixed loopback port for the Hex Speaker Names extension you installed by hand in Chromium. The extension sends who a Google Meet call or a Zoom web call shows on the call and who it marks speaking; Hex names remote speakers from that. Off, the port is closed and no browser look is read (Linux)"
             }
+            Self::GnomeFocus => {
+                "Read the focused application from the Hex Focus Bridge GNOME extension over the session bus, so a Mode chosen for an app applies to it on GNOME Wayland; off, no bridge is consulted (Linux)"
+            }
             Self::RiseAndFallSounds => {
                 "General › Sounds lists Rise and fall: Soft tone's rising start, a stop falling from A4 to E4 an octave under Soft tone's, and Classic keys' cancel and error, with no done sound. Turning it on changes no sounds until you choose the set; off, a saved Rise and fall plays Classic keys and stays chosen for when it is back on"
             }

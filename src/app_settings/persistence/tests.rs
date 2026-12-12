@@ -106,6 +106,22 @@ fn a_retired_yearly_stats_key_never_returns_to_the_file() {
     assert_eq!(saved["labs"]["history_stats"], json!(true));
 }
 
+/// A settings file written before the GNOME focus lab existed loads with the
+/// lab off, keeping its own switches and needing no backup.
+#[test]
+fn settings_from_before_the_gnome_focus_lab_load_it_off() {
+    let file = SettingsFile::new(br#"{"labs":{"live_text":true}}"#);
+    let (settings, issue) = AppSettings::load_checked_from(&file.path).unwrap();
+    assert!(issue.is_none(), "a missing new lab must load cleanly");
+    assert!(settings.labs.live_text, "the saved switch stays on");
+    assert!(!settings.labs.gnome_focus);
+    assert!(!crate::labs::Feature::GnomeFocus.on(&settings));
+    assert!(
+        file.backups().is_empty(),
+        "a missing new lab must not create a backup"
+    );
+}
+
 #[test]
 fn a_retired_playground_switch_loads_cleanly_without_backup() {
     for raw in [

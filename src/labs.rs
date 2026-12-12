@@ -1054,6 +1054,26 @@ mod tests {
     }
 
     #[test]
+    fn the_gnome_focus_gate_reads_false_while_the_lab_is_off() {
+        assert!(!crate::labs::gnome_focus());
+    }
+
+    #[test]
+    fn the_gnome_focus_lab_is_a_linux_dictation_lab_off_by_default() {
+        let feature = Feature::GnomeFocus;
+        assert_eq!(feature.name(), "gnome-focus");
+        assert_eq!(feature.settings_key(), "labs.gnome_focus");
+        assert_eq!(feature.title(), "GNOME focus");
+        assert_eq!(feature.group(), Group::Dictation);
+        assert_eq!(feature.audience(), Audience::Everyone);
+        assert_eq!(feature.oses(), &[Os::Linux]);
+        assert_eq!(feature.added(), 20261212);
+        assert!(!feature.on(&AppSettings::default()));
+        assert_eq!(feature.on_this_os(), cfg!(target_os = "linux"));
+        assert_eq!(Feature::from_name("gnome-focus"), Some(feature));
+    }
+
+    #[test]
     fn the_classic_indicator_lab_ships_on_every_os_and_is_off_by_default() {
         let feature = Feature::ClassicIndicator;
         assert_eq!(feature.settings_key(), "labs.classic_indicator");

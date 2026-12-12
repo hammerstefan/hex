@@ -31,6 +31,7 @@ mod dictation_menu;
 mod dictation_mic;
 mod failures;
 mod french;
+mod gnome_focus;
 mod history;
 mod history_actions;
 mod horizon_typing;
@@ -492,6 +493,7 @@ pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str,
         .chain(sound_alike_vocabulary::TRANSLATIONS)
         .chain(shortcut_picks_mode::TRANSLATIONS)
         .chain(compositor_shortcuts::TRANSLATIONS)
+        .chain(gnome_focus::TRANSLATIONS)
         .chain(history_actions::TRANSLATIONS)
         .chain(start_in_menu_bar::TRANSLATIONS)
         .chain(speaker_diarization::TRANSLATIONS)

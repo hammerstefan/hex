@@ -279,6 +279,7 @@ define_features! {
     HistoryActions => labs(history_actions), "history-actions", History, Everyone, EVERY, 20261210;
     SpeakerDiarization => labs(speaker_diarization), "speaker-diarization", Meetings, Everyone, EVERY, 20261210;
     CompositorShortcuts => labs(compositor_shortcuts), "compositor-shortcuts", Shortcuts, Everyone, LINUX, 20261210;
+    GnomeFocus => labs(gnome_focus), "gnome-focus", Dictation, Everyone, LINUX, 20261212;
 }
 
 impl Feature {

@@ -852,6 +852,11 @@ pub(super) const KEYS: &[Key] = &[
         "Labs: on Wayland desktops without data-control, such as GNOME, a paste restores the previous clipboard through XWayland while it is already running (Linux)",
     ),
     key(
+        "labs.gnome_focus",
+        Kind::Bool,
+        "Labs: read the focused application from the Hex Focus Bridge GNOME extension over the session bus, so Modes can switch by app on GNOME Wayland (Linux)",
+    ),
+    key(
         "labs.typed_text",
         Kind::Bool,
         "Labs: Output shows a Typed text section whose shortcut runs the focused app's Output steps on the text already typed in the focused field and replaces it (Linux)",

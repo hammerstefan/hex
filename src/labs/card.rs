@@ -127,6 +127,7 @@ impl Feature {
             Self::HorizonTyping => "Type into Omnissa Horizon",
             Self::VocabularySpellings => "Misheard as for every model",
             Self::SoundAlikeVocabulary => "Sound-alike vocabulary",
+            Self::GnomeFocus => "GNOME focus",
             Self::ShortcutPicksMode => "Each shortcut picks a mode",
             Self::HistoryActions => "History actions",
         }
@@ -448,6 +449,9 @@ impl Feature {
             }
             Self::BrowserSpeakerNames => {
                 "Name remote speakers in browser calls from a manually installed Chromium extension"
+            }
+            Self::GnomeFocus => {
+                "Use the Hex Focus Bridge GNOME extension to tell which application is in front, so Modes can switch by app on GNOME Wayland"
             }
             Self::KeepBluetoothMicWarm => {
                 "Keep a Bluetooth headset's microphone open between dictations so recording starts right away. Headset audio stays in call quality while it's open."
