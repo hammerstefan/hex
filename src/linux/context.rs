@@ -3,8 +3,9 @@
 //! compositor's foreign-toplevel list (wlroots compositors, niri,
 //! Hyprland) reports the activated window's app ID and title; GNOME
 //! reports nothing there, so with the `gnome-focus` Lab on Hex asks the
-//! separately installed Hex Focus Bridge extension, and KDE falls back to
-//! the global settings. AT-SPI then finds that window's page address.
+//! separately installed Hex Focus Bridge extension for the window's
+//! identities, process, and title, and KDE falls back to the global
+//! settings. AT-SPI then finds that window's page address.
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -24,14 +25,19 @@ use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, Window};
 
 use crate::dictation::context::ContextSnapshot;
-use crate::linux::atspi::WindowHint;
+use crate::linux::atspi::{AccessibleWindow, WindowHint};
 
-/// The focused window as the display server reports it.
+/// The focused window as the display server reports it, or as the GNOME
+/// focus bridge resolves it.
 #[derive(Debug, Default)]
 struct FocusedWindow {
     pid: Option<u32>,
     app_id: Option<String>,
     title: Option<String>,
+    /// The identity already names the application Modes match (the focus
+    /// bridge resolved it through every fallback), so no accessibility read
+    /// is needed just to find a process name.
+    application_resolved: bool,
 }
 
 /// The focused window's application, and its page when `read_page` says
@@ -68,7 +74,7 @@ pub(crate) fn capture_for_meeting_for_process(pid: i32, application: &str) -> Co
 #[derive(Default)]
 pub(crate) struct PendingContext {
     snapshot: ContextSnapshot,
-    accessible: Option<mpsc::Receiver<Option<crate::linux::atspi::AccessibleWindow>>>,
+    accessible: Option<mpsc::Receiver<Option<AccessibleWindow>>>,
     read_page: bool,
     needs_process: bool,
 }
@@ -115,6 +121,16 @@ pub(crate) fn begin_capture(read_page: bool) -> PendingContext {
     } else {
         x11_focused_window()
     };
+    pending_context(window, read_page, read_accessible)
+}
+
+/// The context from one capture's window. The accessibility read is a
+/// parameter, so tests drive every branch without a display or a bus.
+fn pending_context(
+    window: Option<FocusedWindow>,
+    read_page: bool,
+    read_accessible: impl FnOnce(WindowHint) -> Option<mpsc::Receiver<Option<AccessibleWindow>>>,
+) -> PendingContext {
     let Some(window) = window else {
         return PendingContext::default();
     };
@@ -122,26 +138,26 @@ pub(crate) fn begin_capture(read_page: bool) -> PendingContext {
         .app_id
         .as_deref()
         .and_then(crate::application_catalog::desktop_application_name);
-    let needs_process = desktop_name.is_none() && window.pid.is_none();
+    // The bridge already names the application Modes match, so only a page
+    // the user's settings use is worth a read. Elsewhere an unnamed window
+    // is looked up for its process.
+    let needs_process =
+        !window.application_resolved && desktop_name.is_none() && window.pid.is_none();
     let accessible = (read_page || needs_process)
         .then(|| {
-            let hint = WindowHint {
+            read_accessible(WindowHint {
                 pid: window.pid,
                 title: window.title.clone(),
-            };
-            let (sender, receiver) = mpsc::channel();
-            std::thread::Builder::new()
-                .name("linux-atspi-context".into())
-                .spawn(move || {
-                    let _ = sender.send(crate::linux::atspi::focused_window(&hint));
-                })
-                .ok()
-                .map(|_| receiver)
+            })
         })
         .flatten();
-    let application = desktop_name
-        .or_else(|| window.pid.and_then(process_name))
-        .or_else(|| window.app_id.as_deref().map(str::to_lowercase));
+    let application = if window.application_resolved {
+        window.app_id
+    } else {
+        desktop_name
+            .or_else(|| window.pid.and_then(process_name))
+            .or_else(|| window.app_id.as_deref().map(str::to_lowercase))
+    };
     PendingContext {
         snapshot: ContextSnapshot {
             application,
@@ -152,6 +168,19 @@ pub(crate) fn begin_capture(read_page: bool) -> PendingContext {
         read_page,
         needs_process,
     }
+}
+
+/// Ask AT-SPI for the hinted window's page on its own thread, so the read
+/// overlaps inference and the paste waits at most its deadline.
+fn read_accessible(hint: WindowHint) -> Option<mpsc::Receiver<Option<AccessibleWindow>>> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("linux-atspi-context".into())
+        .spawn(move || {
+            let _ = sender.send(crate::linux::atspi::focused_window(&hint));
+        })
+        .ok()
+        .map(|_| receiver)
 }
 
 fn x11_focused_window() -> Option<FocusedWindow> {
@@ -169,6 +198,7 @@ fn x11_focused_window() -> Option<FocusedWindow> {
         pid: property(&connection, window, pid, AtomEnum::CARDINAL.into()),
         app_id: None,
         title: text_property(&connection, window, name, utf8),
+        application_resolved: false,
     })
 }
 
@@ -299,6 +329,7 @@ fn wayland_focused_window() -> Option<FocusedWindow> {
         pid: None,
         app_id: focused.app_id.filter(|app_id| !app_id.is_empty()),
         title: focused.title.filter(|title| !title.is_empty()),
+        application_resolved: false,
     })
 }
 
@@ -344,17 +375,18 @@ fn bridge_application(
         })
 }
 
-/// The bridge's reply as a display-server window, named the way Modes match
-/// an application. The reply's process and title join the AT-SPI page
-/// lookup in the follow-up (hex-extensions#5), not here, so a GNOME
-/// dictation still has no page address.
+/// The bridge's reply as a display-server window: its application named the
+/// way Modes match one, with the process and title the AT-SPI page lookup
+/// matches the focused window by. A process of `0` or less and a blank
+/// title name nothing; the title is never logged or stored.
 fn bridge_focused_window(focus: crate::linux::gnome_focus::BridgeFocus) -> Option<FocusedWindow> {
     let application =
         bridge_application(&focus, crate::application_catalog::desktop_application_name)?;
     Some(FocusedWindow {
-        pid: None,
-        title: None,
+        pid: u32::try_from(focus.pid).ok().filter(|pid| *pid > 0),
         app_id: Some(application),
+        title: Some(focus.title).filter(|title| !title.trim().is_empty()),
+        application_resolved: true,
     })
 }
 
@@ -623,15 +655,148 @@ mod tests {
     }
 
     #[test]
-    fn a_bridge_reply_names_the_application_but_no_page_yet() {
+    fn a_bridge_reply_names_the_application_and_keeps_its_window() {
         let window = bridge_focused_window(focus("", "Herdr-App", "", "Draft", 4242))
             .expect("the reply names an application");
         assert_eq!(window.app_id.as_deref(), Some("herdr-app"));
-        // The process and title reach the page lookup in #5, not here.
+        assert_eq!(window.pid, Some(4242));
+        assert_eq!(window.title.as_deref(), Some("Draft"));
+
+        assert!(bridge_focused_window(focus("", "", "", "Draft", 4242)).is_none());
+    }
+
+    #[test]
+    fn the_bridge_process_and_title_reach_the_page_lookup() {
+        let window = bridge_focused_window(focus("", "Herdr-App", "", "Draft", 4242))
+            .expect("the reply names an application");
+        let (sender, receiver) = mpsc::channel();
+        let mut asked = None;
+        let pending = pending_context(Some(window), true, |hint| {
+            asked = Some(hint);
+            Some(receiver)
+        });
+        let hint = asked.expect("the focused window's page is looked up");
+        assert_eq!(hint.pid, Some(4242));
+        assert_eq!(hint.title.as_deref(), Some("Draft"));
+        assert_eq!(pending.snapshot.application.as_deref(), Some("herdr-app"));
+        drop(sender);
+    }
+
+    #[test]
+    fn the_bridge_process_and_title_are_optional() {
+        let window = bridge_focused_window(focus("", "Herdr-App", "", "", 0))
+            .expect("the reply names an application");
         assert_eq!(window.pid, None);
         assert_eq!(window.title, None);
 
-        assert!(bridge_focused_window(focus("", "", "", "Draft", 4242)).is_none());
+        let window = bridge_focused_window(focus("", "Herdr-App", "", " \t ", -12))
+            .expect("the reply names an application");
+        assert_eq!(window.pid, None);
+        assert_eq!(window.title, None);
+    }
+
+    #[test]
+    fn an_unnamed_bridge_reply_is_named_by_its_process_and_keeps_the_title() {
+        let pid = std::process::id();
+        let name = std::fs::read_link("/proc/self/exe")
+            .expect("the test process has an executable")
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("the executable has a name")
+            .to_lowercase();
+        let window = bridge_focused_window(focus("", "", "", "Draft", pid as i32))
+            .expect("the process names the application");
+        assert_eq!(window.app_id.as_deref(), Some(name.as_str()));
+        assert_eq!(window.pid, Some(pid));
+        assert_eq!(window.title.as_deref(), Some("Draft"));
+    }
+
+    #[test]
+    fn a_bridge_named_application_needs_no_accessibility_read() {
+        let window = bridge_focused_window(focus("", "Bridge-Test-App", "", "Draft", 0))
+            .expect("the reply names an application");
+        let pending = pending_context(Some(window), false, |_| {
+            panic!("the application is already named")
+        });
+        assert_eq!(
+            pending.snapshot.application.as_deref(),
+            Some("bridge-test-app")
+        );
+        assert_eq!(pending.snapshot.window_title.as_deref(), Some("Draft"));
+        assert!(pending.accessible.is_none());
+        assert!(!pending.needs_process);
+    }
+
+    #[test]
+    fn a_page_from_the_bridge_window_keeps_the_application() {
+        let window = bridge_focused_window(focus("", "Herdr-App", "", "Draft", 4242))
+            .expect("the reply names an application");
+        let (sender, receiver) = mpsc::channel();
+        let pending = pending_context(Some(window), true, |_| Some(receiver));
+        sender
+            .send(Some(AccessibleWindow {
+                // Whatever process the accessible window names, the
+                // application stays the one the bridge resolved.
+                pid: Some(999),
+                url: Some(url::Url::parse("https://example.com/doc").unwrap()),
+            }))
+            .unwrap();
+        let context = pending.finish();
+        assert_eq!(context.application.as_deref(), Some("herdr-app"));
+        assert_eq!(context.window_title.as_deref(), Some("Draft"));
+        assert_eq!(context.browser_host(), Some("example.com"));
+    }
+
+    #[test]
+    fn an_unreadable_page_keeps_the_bridge_application() {
+        let window = bridge_focused_window(focus("", "Herdr-App", "", "Draft", 4242))
+            .expect("the reply names an application");
+        let (sender, receiver) = mpsc::channel();
+        let pending = pending_context(Some(window), true, |_| Some(receiver));
+        drop(sender);
+        let context = pending.finish();
+        assert_eq!(context.application.as_deref(), Some("herdr-app"));
+        assert_eq!(context.browser_host(), None);
+
+        let window = bridge_focused_window(focus("", "Herdr-App", "", "Draft", 4242))
+            .expect("the reply names an application");
+        let (sender, receiver) = mpsc::channel();
+        let pending = pending_context(Some(window), true, |_| Some(receiver));
+        sender.send(None).unwrap();
+        let context = pending.finish();
+        assert_eq!(context.application.as_deref(), Some("herdr-app"));
+        assert_eq!(context.browser_host(), None);
+    }
+
+    #[test]
+    fn a_display_server_window_still_reads_its_process_when_unnamed() {
+        let window = FocusedWindow {
+            pid: None,
+            app_id: Some("org.example.App".into()),
+            title: Some("Draft".into()),
+            application_resolved: false,
+        };
+        let (sender, receiver) = mpsc::channel();
+        let pending = pending_context(Some(window), false, |hint| {
+            assert_eq!(hint.pid, None);
+            assert_eq!(hint.title.as_deref(), Some("Draft"));
+            Some(receiver)
+        });
+        assert!(pending.needs_process);
+        assert!(pending.accessible.is_some());
+        assert_eq!(
+            pending.snapshot.application.as_deref(),
+            Some("org.example.app")
+        );
+        drop(sender);
+    }
+
+    #[test]
+    fn no_focused_window_asks_nothing() {
+        let pending = pending_context(None, true, |_| panic!("there is no window to read"));
+        assert!(pending.accessible.is_none());
+        assert!(pending.snapshot.application.is_none());
+        assert!(pending.snapshot.window_title.is_none());
     }
 
     /// Manual probe: `cargo test linux_context_reads_the_focused_window --

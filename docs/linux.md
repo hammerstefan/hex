@@ -479,7 +479,9 @@ log out and back in (GNOME loads extensions at startup), then run
 applies. KDE Wayland has no such bridge, so the Global mode applies there.
 
 Website rules read the focused page's address through AT-SPI, the desktop
-accessibility bus, on X11 and Wayland. Firefox exposes it whenever the
+accessibility bus, on X11 and Wayland; on GNOME the `gnome-focus` Lab and
+bridge name the focused window for that read too, so website rules follow
+the browser window you dictated in. Firefox exposes it whenever the
 accessibility bus is running. Chrome and other Chromium browsers expose it
 only with accessibility turned on: launch them with
 `--force-renderer-accessibility` (for example in

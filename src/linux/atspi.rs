@@ -1,11 +1,11 @@
 //! The focused window's process and web page through AT-SPI, the desktop
-//! accessibility bus, on X11 and Wayland. The compositor or X server names
-//! the focused window; this finds the accessible window with the same title
-//! (and process, when known), then reads the address of its showing web
-//! document. Firefox exposes pages whenever the accessibility bus is up;
-//! Chromium browsers only with `--force-renderer-accessibility` or a
-//! running screen reader. Every call is bounded, so a hung application
-//! costs at most the deadline.
+//! accessibility bus, on X11 and Wayland. The compositor, X server, or the
+//! GNOME focus bridge names the focused window; this finds the accessible
+//! window with the same title (and process, when known), then reads the
+//! address of its showing web document. Firefox exposes pages whenever the
+//! accessibility bus is up; Chromium browsers only with
+//! `--force-renderer-accessibility` or a running screen reader. Every call
+//! is bounded, so a hung application costs at most the deadline.
 //!
 //! Where the display server names no focused window (GNOME and KDE
 //! Wayland), [`browser_pages`] reads the pages of the browser that holds
@@ -244,6 +244,11 @@ async fn matching_window(
     hint: &WindowHint,
 ) -> Option<Candidate> {
     let pid = process_id(bus, name).await;
+    // The window's own process owns the accessible application: Mutter's
+    // window pid and X11's `_NET_WM_PID` both name the client that exports
+    // its accessibility tree. The meeting path walks ancestors instead,
+    // because there the known pid is the microphone's, a child of the
+    // browser. The exact match keeps X11 and wlroots unchanged.
     if hint.pid.is_some() && pid != hint.pid {
         return None;
     }

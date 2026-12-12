@@ -28,9 +28,8 @@ pub(crate) struct BridgeFocus {
     pub(crate) desktop_id: String,
     pub(crate) app_id: String,
     pub(crate) wm_class: String,
-    /// The focused window's title, matched against AT-SPI once the page
-    /// lookup follows (hex-extensions#5). Never logged.
-    #[allow(dead_code)]
+    /// The focused window's title, matched against AT-SPI to read that
+    /// window's page. Never logged.
     pub(crate) title: String,
     pub(crate) pid: i32,
 }
