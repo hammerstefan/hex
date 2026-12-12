@@ -4565,6 +4565,14 @@ impl Drop for Goldens {
     }
 }
 
+/// The Linux Labs pane's light golden: the GNOME focus card's copy names the
+/// separately installed extension and the logout step.
+#[test]
+fn linux_labs_light_golden() {
+    let _goldens = Goldens::collect();
+    check_golden("linux-labs", false, PANE_SIZE);
+}
+
 /// Every pane in both appearances; General at its full height.
 #[test]
 fn goldens() {

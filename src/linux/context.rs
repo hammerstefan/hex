@@ -34,10 +34,22 @@ struct FocusedWindow {
     pid: Option<u32>,
     app_id: Option<String>,
     title: Option<String>,
-    /// The identity already names the application Modes match (the focus
-    /// bridge resolved it through every fallback), so no accessibility read
-    /// is needed just to find a process name.
-    application_resolved: bool,
+    /// The executable name Modes match, when the focus bridge already
+    /// resolved it through ADR-0011's fallbacks. Display-server windows
+    /// leave it `None`; their identity comes from `pid` and `app_id`.
+    application: Option<String>,
+}
+
+/// What the Wayland compositor offers for focus: its foreign-toplevel list,
+/// or nothing at all. GNOME and KDE keep focus private and advertise no such
+/// protocol.
+#[derive(Debug)]
+enum WaylandFocus {
+    /// `zwlr_foreign_toplevel_manager_v1` is advertised; this is its
+    /// activated window, when one exists.
+    Supported(Option<FocusedWindow>),
+    /// The compositor advertises no foreign-toplevel protocol.
+    Unsupported,
 }
 
 /// The focused window's application, and its page when `read_page` says
@@ -55,7 +67,7 @@ pub(crate) fn capture(read_page: bool) -> ContextSnapshot {
 /// one.
 pub(crate) fn capture_for_meeting_for_process(pid: i32, application: &str) -> ContextSnapshot {
     if crate::linux::session::LinuxSession::detect().is_wayland()
-        && wayland_focused_window().is_none()
+        && !matches!(wayland_focused_window(), WaylandFocus::Supported(Some(_)))
         && let Some(pages) = crate::linux::atspi::browser_pages(pid)
     {
         let (browser_url, window_title) = crate::meeting::detection::call_page(&pages);
@@ -77,10 +89,20 @@ pub(crate) struct PendingContext {
     accessible: Option<mpsc::Receiver<Option<AccessibleWindow>>>,
     read_page: bool,
     needs_process: bool,
+    /// A capture whose slow reads (the focus bridge, then AT-SPI) run on a
+    /// worker thread, so `begin_capture` never blocks the dictation event
+    /// loop. `finish` joins it.
+    worker: Option<std::thread::JoinHandle<PendingContext>>,
 }
 
 impl PendingContext {
     pub(crate) fn finish(self) -> ContextSnapshot {
+        if let Some(worker) = self.worker {
+            return match worker.join() {
+                Ok(pending) => pending.finish(),
+                Err(_) => ContextSnapshot::default(),
+            };
+        }
         let accessible = self.accessible.and_then(|receiver| {
             receiver
                 .recv_timeout(Duration::from_millis(500))
@@ -109,19 +131,77 @@ impl PendingContext {
 /// Pin the window at stop; its bounded accessibility read overlaps inference
 /// and never looks up a later foreground window from the output queue.
 pub(crate) fn begin_capture(read_page: bool) -> PendingContext {
-    let window = if crate::linux::session::LinuxSession::detect().is_wayland() {
-        // GNOME and KDE report no foreign toplevel. On GNOME the focus
-        // bridge names the window while its Lab is on. An XWayland window
-        // (for example a browser launched with `--ozone-platform=x11`) is
-        // still the X server's active window, so fall back to it rather
-        // than losing the context entirely.
-        wayland_focused_window()
-            .or_else(gnome_focus_window)
-            .or_else(x11_focused_window)
+    if crate::linux::session::LinuxSession::detect().is_wayland() {
+        begin_wayland_capture(
+            wayland_focused_window(),
+            crate::labs::gnome_focus(),
+            read_page,
+            crate::linux::gnome_focus::focused_window,
+            x11_focused_window,
+            read_accessible,
+        )
     } else {
-        x11_focused_window()
-    };
-    pending_context(window, read_page, read_accessible)
+        x11_capture(read_page)
+    }
+}
+
+/// The X11 path, and the Wayland path's last fallback: the active X server
+/// window, read on the calling thread as stock does.
+fn x11_capture(read_page: bool) -> PendingContext {
+    pending_context(x11_focused_window(), read_page, read_accessible)
+}
+
+/// The Wayland capture paths. A compositor that offers foreign-toplevel owns
+/// the window (or the absence of one), so the bridge is never asked, even
+/// with its Lab on. Only a compositor that keeps focus private gets the
+/// bridge, and only while its Lab is on; its bounded call, the XWayland
+/// fallback, and the page read chain then run on a worker thread, so a hung
+/// GNOME Shell never blocks the event loop that submitted the dictation.
+fn begin_wayland_capture(
+    wayland: WaylandFocus,
+    lab_on: bool,
+    read_page: bool,
+    bridge: impl FnOnce() -> Option<crate::linux::gnome_focus::BridgeFocus> + Send + 'static,
+    x11: impl FnOnce() -> Option<FocusedWindow> + Send + 'static,
+    read_accessible: impl FnOnce(WindowHint) -> Option<mpsc::Receiver<Option<AccessibleWindow>>>
+    + Send
+    + 'static,
+) -> PendingContext {
+    match wayland {
+        WaylandFocus::Supported(window) => {
+            pending_context(window.or_else(x11), read_page, read_accessible)
+        }
+        WaylandFocus::Unsupported if lab_on => {
+            deferred_context(bridge, x11, read_page, read_accessible)
+        }
+        WaylandFocus::Unsupported => pending_context(x11(), read_page, read_accessible),
+    }
+}
+
+/// A GNOME Wayland capture: the bridge, the XWayland fallback, and the page
+/// read chain on one worker thread. `begin_capture` returns at once, and
+/// `finish` joins the worker before waiting for the page.
+fn deferred_context(
+    bridge: impl FnOnce() -> Option<crate::linux::gnome_focus::BridgeFocus> + Send + 'static,
+    x11: impl FnOnce() -> Option<FocusedWindow> + Send + 'static,
+    read_page: bool,
+    read_accessible: impl FnOnce(WindowHint) -> Option<mpsc::Receiver<Option<AccessibleWindow>>>
+    + Send
+    + 'static,
+) -> PendingContext {
+    let worker = std::thread::Builder::new()
+        .name("linux-gnome-focus".into())
+        .spawn(move || {
+            let window = bridge().and_then(bridge_focused_window).or_else(x11);
+            pending_context(window, read_page, read_accessible)
+        });
+    match worker {
+        Ok(worker) => PendingContext {
+            worker: Some(worker),
+            ..Default::default()
+        },
+        Err(_) => PendingContext::default(),
+    }
 }
 
 /// The context from one capture's window. The accessibility read is a
@@ -131,42 +211,45 @@ fn pending_context(
     read_page: bool,
     read_accessible: impl FnOnce(WindowHint) -> Option<mpsc::Receiver<Option<AccessibleWindow>>>,
 ) -> PendingContext {
-    let Some(window) = window else {
+    let Some(FocusedWindow {
+        pid,
+        app_id,
+        title,
+        application,
+    }) = window
+    else {
         return PendingContext::default();
     };
-    let desktop_name = window
-        .app_id
+    let desktop_name = app_id
         .as_deref()
         .and_then(crate::application_catalog::desktop_application_name);
-    // The bridge already names the application Modes match, so only a page
-    // the user's settings use is worth a read. Elsewhere an unnamed window
-    // is looked up for its process.
-    let needs_process =
-        !window.application_resolved && desktop_name.is_none() && window.pid.is_none();
+    // A bridge-resolved window already names the application Modes match,
+    // so only a page the user's settings use is worth a read. Elsewhere an
+    // unnamed window is looked up for its process.
+    let needs_process = application.is_none() && desktop_name.is_none() && pid.is_none();
     let accessible = (read_page || needs_process)
         .then(|| {
             read_accessible(WindowHint {
-                pid: window.pid,
-                title: window.title.clone(),
+                pid,
+                title: title.clone(),
             })
         })
         .flatten();
-    let application = if window.application_resolved {
-        window.app_id
-    } else {
+    let application = application.or_else(|| {
         desktop_name
-            .or_else(|| window.pid.and_then(process_name))
-            .or_else(|| window.app_id.as_deref().map(str::to_lowercase))
-    };
+            .or_else(|| pid.and_then(process_name))
+            .or_else(|| app_id.as_deref().map(str::to_lowercase))
+    });
     PendingContext {
         snapshot: ContextSnapshot {
             application,
-            window_title: window.title,
+            window_title: title,
             ..Default::default()
         },
         accessible,
         read_page,
         needs_process,
+        worker: None,
     }
 }
 
@@ -198,7 +281,7 @@ fn x11_focused_window() -> Option<FocusedWindow> {
         pid: property(&connection, window, pid, AtomEnum::CARDINAL.into()),
         app_id: None,
         title: text_property(&connection, window, name, utf8),
-        application_resolved: false,
+        application: None,
     })
 }
 
@@ -309,28 +392,37 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Toplevels {
     }
 }
 
-/// The activated toplevel from `zwlr_foreign_toplevel_manager_v1`, or
-/// `None` when the compositor doesn't offer it.
-fn wayland_focused_window() -> Option<FocusedWindow> {
-    let connection = Connection::connect_to_env().ok()?;
-    let (globals, mut queue) = registry_queue_init::<Toplevels>(&connection).ok()?;
-    let manager: ZwlrForeignToplevelManagerV1 = globals.bind(&queue.handle(), 1..=3, ()).ok()?;
+/// The compositor's foreign-toplevel state: its activated toplevel when the
+/// protocol is advertised, or `Unsupported` when it is not.
+fn wayland_focused_window() -> WaylandFocus {
+    let Some(connection) = Connection::connect_to_env().ok() else {
+        return WaylandFocus::Unsupported;
+    };
+    let Ok((globals, mut queue)) = registry_queue_init::<Toplevels>(&connection) else {
+        return WaylandFocus::Unsupported;
+    };
+    let Ok(manager) =
+        globals.bind::<ZwlrForeignToplevelManagerV1, _, _>(&queue.handle(), 1..=3, ())
+    else {
+        return WaylandFocus::Unsupported;
+    };
     let mut toplevels = Toplevels::default();
     // The first roundtrip announces each toplevel, the second delivers
     // their app IDs, titles, and states.
-    queue.roundtrip(&mut toplevels).ok()?;
-    queue.roundtrip(&mut toplevels).ok()?;
+    if queue.roundtrip(&mut toplevels).is_err() || queue.roundtrip(&mut toplevels).is_err() {
+        return WaylandFocus::Supported(None);
+    }
     manager.stop();
     let focused = toplevels
         .0
         .into_values()
-        .find(|toplevel| toplevel.activated)?;
-    Some(FocusedWindow {
+        .find(|toplevel| toplevel.activated);
+    WaylandFocus::Supported(focused.map(|focused| FocusedWindow {
         pid: None,
         app_id: focused.app_id.filter(|app_id| !app_id.is_empty()),
         title: focused.title.filter(|title| !title.is_empty()),
-        application_resolved: false,
-    })
+        application: None,
+    }))
 }
 
 /// The process's executable name, lowercased, as the application catalog
@@ -384,28 +476,10 @@ fn bridge_focused_window(focus: crate::linux::gnome_focus::BridgeFocus) -> Optio
         bridge_application(&focus, crate::application_catalog::desktop_application_name)?;
     Some(FocusedWindow {
         pid: u32::try_from(focus.pid).ok().filter(|pid| *pid > 0),
-        app_id: Some(application),
+        app_id: None,
         title: Some(focus.title).filter(|title| !title.trim().is_empty()),
-        application_resolved: true,
+        application: Some(application),
     })
-}
-
-/// The bridge's window while the `gnome-focus` Lab is on. The gate is read
-/// from the process-wide switches as every capture starts, so turning the
-/// Lab off stops the bridge call at once.
-fn gnome_focus_window() -> Option<FocusedWindow> {
-    gnome_focus_window_if(crate::labs::gnome_focus(), || {
-        crate::linux::gnome_focus::focused_window()
-    })
-}
-
-/// The Hex Focus Bridge's window while the `gnome-focus` Lab is on; while it
-/// is off the bridge is not asked at all.
-fn gnome_focus_window_if(
-    lab_on: bool,
-    read: impl FnOnce() -> Option<crate::linux::gnome_focus::BridgeFocus>,
-) -> Option<FocusedWindow> {
-    lab_on.then(read).flatten().and_then(bridge_focused_window)
 }
 
 #[cfg(test)]
@@ -426,6 +500,7 @@ mod tests {
             accessible: Some(receiver),
             read_page: true,
             needs_process: false,
+            worker: None,
         };
         sender
             .send(Some(crate::linux::atspi::AccessibleWindow {
@@ -451,6 +526,7 @@ mod tests {
             accessible: Some(receiver),
             read_page: true,
             needs_process: false,
+            worker: None,
         };
         let context = pending.finish();
         assert_eq!(context.application.as_deref(), Some("editor"));
@@ -637,28 +713,197 @@ mod tests {
         );
     }
 
+    /// How often a test focus source was asked, counted across the worker
+    /// thread.
+    #[derive(Clone, Default)]
+    struct Asked(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Asked {
+        fn bump(&self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn count(&self) -> usize {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    fn display_window(app_id: &str, pid: Option<u32>, title: &str) -> FocusedWindow {
+        FocusedWindow {
+            pid,
+            app_id: Some(app_id.into()),
+            title: Some(title.into()),
+            application: None,
+        }
+    }
+
+    #[test]
+    fn a_compositors_foreign_toplevel_never_asks_the_bridge() {
+        let pid = std::process::id();
+        let name = process_name(pid).expect("the test process has a name");
+        let asked = Asked::default();
+        let bridge_asked = asked.clone();
+        let pending = begin_wayland_capture(
+            WaylandFocus::Supported(None),
+            true,
+            false,
+            move || {
+                bridge_asked.bump();
+                panic!("the bridge must not be asked")
+            },
+            move || {
+                Some(display_window(
+                    "com.example.HexContextTest",
+                    Some(pid),
+                    "Draft",
+                ))
+            },
+            |_| panic!("no page is read"),
+        );
+        let context = pending.finish();
+        assert_eq!(context.application.as_deref(), Some(name.as_str()));
+        assert_eq!(context.window_title.as_deref(), Some("Draft"));
+        assert_eq!(asked.count(), 0);
+    }
+
+    #[test]
+    fn a_compositors_activated_window_wins_its_identity() {
+        let window = display_window("Herdr-App", None, "Draft");
+        let pending = begin_wayland_capture(
+            WaylandFocus::Supported(Some(window)),
+            true,
+            false,
+            || panic!("the bridge must not be asked"),
+            || panic!("the X11 fallback must not be asked"),
+            |hint| {
+                assert_eq!(hint.title.as_deref(), Some("Draft"));
+                None
+            },
+        );
+        let context = pending.finish();
+        assert_eq!(context.application.as_deref(), Some("herdr-app"));
+        assert_eq!(context.window_title.as_deref(), Some("Draft"));
+    }
+
     #[test]
     fn the_bridge_is_not_asked_while_the_lab_is_off() {
-        let asked = std::cell::Cell::new(false);
-        let off = gnome_focus_window_if(false, || {
-            asked.set(true);
-            Some(focus("", "Herdr-App", "", "", 0))
-        });
-        assert!(off.is_none());
-        assert!(!asked.get());
-
-        let on = gnome_focus_window_if(true, || Some(focus("", "Herdr-App", "", "", 0)));
-        assert_eq!(
-            on.and_then(|window| window.app_id).as_deref(),
-            Some("herdr-app")
+        let asked = Asked::default();
+        let bridge_asked = asked.clone();
+        let pending = begin_wayland_capture(
+            WaylandFocus::Unsupported,
+            false,
+            false,
+            move || {
+                bridge_asked.bump();
+                panic!("the bridge must not be asked while the Lab is off")
+            },
+            || Some(display_window("Herdr-App", None, "Draft")),
+            |_| None,
         );
+        let context = pending.finish();
+        assert_eq!(context.application.as_deref(), Some("herdr-app"));
+        assert_eq!(context.window_title.as_deref(), Some("Draft"));
+        assert_eq!(asked.count(), 0);
+    }
+
+    #[test]
+    fn a_bridge_reply_reaches_the_snapshot_and_the_page_lookup() {
+        let (sender, receiver) = mpsc::channel();
+        let hint = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let seen = hint.clone();
+        let pending = begin_wayland_capture(
+            WaylandFocus::Unsupported,
+            true,
+            true,
+            || Some(focus("", "Herdr-App", "", "Draft", 4242)),
+            || panic!("the bridge names the window"),
+            move |hinted| {
+                *seen.lock().unwrap() = Some(hinted);
+                Some(receiver)
+            },
+        );
+        sender
+            .send(Some(AccessibleWindow {
+                pid: Some(999),
+                url: Some(url::Url::parse("https://example.com/doc").unwrap()),
+            }))
+            .unwrap();
+        let context = pending.finish();
+        let hinted = hint
+            .lock()
+            .unwrap()
+            .take()
+            .expect("AT-SPI sees the bridge window");
+        assert_eq!(hinted.pid, Some(4242));
+        assert_eq!(hinted.title.as_deref(), Some("Draft"));
+        assert_eq!(context.application.as_deref(), Some("herdr-app"));
+        assert_eq!(context.window_title.as_deref(), Some("Draft"));
+        assert_eq!(context.browser_host(), Some("example.com"));
+    }
+
+    #[test]
+    fn a_bridge_that_names_nothing_falls_back_to_x11() {
+        let pid = std::process::id();
+        let name = process_name(pid).expect("the test process has a name");
+        let asked = Asked::default();
+        let bridge_asked = asked.clone();
+        let pending = begin_wayland_capture(
+            WaylandFocus::Unsupported,
+            true,
+            false,
+            move || {
+                bridge_asked.bump();
+                None
+            },
+            move || {
+                Some(display_window(
+                    "com.example.HexContextTest",
+                    Some(pid),
+                    "Draft",
+                ))
+            },
+            |_| panic!("no page is read"),
+        );
+        let context = pending.finish();
+        assert_eq!(context.application.as_deref(), Some(name.as_str()));
+        assert_eq!(context.window_title.as_deref(), Some("Draft"));
+        assert_eq!(asked.count(), 1);
+    }
+
+    #[test]
+    fn a_slow_bridge_does_not_block_the_caller() {
+        let started = std::time::Instant::now();
+        let pending = begin_wayland_capture(
+            WaylandFocus::Unsupported,
+            true,
+            false,
+            || {
+                std::thread::sleep(Duration::from_millis(300));
+                None
+            },
+            || {
+                Some(display_window(
+                    "com.example.HexContextTest",
+                    Some(std::process::id()),
+                    "Draft",
+                ))
+            },
+            |_| panic!("no page is read"),
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "begin_capture blocked the caller: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(pending.finish().window_title.as_deref(), Some("Draft"));
     }
 
     #[test]
     fn a_bridge_reply_names_the_application_and_keeps_its_window() {
         let window = bridge_focused_window(focus("", "Herdr-App", "", "Draft", 4242))
             .expect("the reply names an application");
-        assert_eq!(window.app_id.as_deref(), Some("herdr-app"));
+        assert_eq!(window.application.as_deref(), Some("herdr-app"));
+        assert_eq!(window.app_id, None);
         assert_eq!(window.pid, Some(4242));
         assert_eq!(window.title.as_deref(), Some("Draft"));
 
@@ -706,7 +951,7 @@ mod tests {
             .to_lowercase();
         let window = bridge_focused_window(focus("", "", "", "Draft", pid as i32))
             .expect("the process names the application");
-        assert_eq!(window.app_id.as_deref(), Some(name.as_str()));
+        assert_eq!(window.application.as_deref(), Some(name.as_str()));
         assert_eq!(window.pid, Some(pid));
         assert_eq!(window.title.as_deref(), Some("Draft"));
     }
@@ -774,7 +1019,7 @@ mod tests {
             pid: None,
             app_id: Some("org.example.App".into()),
             title: Some("Draft".into()),
-            application_resolved: false,
+            application: None,
         };
         let (sender, receiver) = mpsc::channel();
         let pending = pending_context(Some(window), false, |hint| {

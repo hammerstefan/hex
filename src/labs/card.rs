@@ -451,7 +451,7 @@ impl Feature {
                 "Name remote speakers in browser calls from a manually installed Chromium extension"
             }
             Self::GnomeFocus => {
-                "Use the Hex Focus Bridge GNOME extension to tell which application is in front, so Modes can switch by app on GNOME Wayland"
+                "Use the separately installed Hex Focus Bridge GNOME extension, then log out and back in, so Modes can switch by app on GNOME Wayland"
             }
             Self::KeepBluetoothMicWarm => {
                 "Keep a Bluetooth headset's microphone open between dictations so recording starts right away. Headset audio stays in call quality while it's open."

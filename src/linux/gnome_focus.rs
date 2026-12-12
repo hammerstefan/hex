@@ -41,16 +41,17 @@ pub(crate) fn focused_window() -> Option<BridgeFocus> {
 
 /// [`focused_window`] on `address`, or the session bus when `None`.
 pub(crate) fn focused_window_on(address: Option<&str>) -> Option<BridgeFocus> {
+    run_bounded(read_focused_window(address))
+}
+
+/// Runs one bus read bounded twice: `CALL_TIMEOUT` on the call itself and
+/// `DEADLINE` over the connect and the call.
+fn run_bounded<T>(read: impl std::future::Future<Output = Option<T>>) -> Option<T> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .ok()?;
-    runtime.block_on(async {
-        tokio::time::timeout(DEADLINE, read_focused_window(address))
-            .await
-            .ok()
-            .flatten()
-    })
+    runtime.block_on(async { tokio::time::timeout(DEADLINE, read).await.ok().flatten() })
 }
 
 /// `Focused() -> (s desktop_id, s app_id, s wm_class, s title, i pid)`.
@@ -76,19 +77,7 @@ pub(crate) fn bridge_available() -> bool {
 
 /// [`bridge_available`] on `address`, or the session bus when `None`.
 pub(crate) fn bridge_available_on(address: Option<&str>) -> bool {
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    else {
-        return false;
-    };
-    runtime.block_on(async {
-        tokio::time::timeout(DEADLINE, name_has_owner(address))
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or(false)
-    })
+    run_bounded(name_has_owner(address)).unwrap_or(false)
 }
 
 /// `NameHasOwner(s name) -> b`, answered by the bus daemon itself, so an

@@ -1285,7 +1285,7 @@
       "oses": [
         "linux"
       ],
-      "summary": "Use the Hex Focus Bridge GNOME extension to tell which application is in front, so Modes can switch by app on GNOME Wayland",
+      "summary": "Use the separately installed Hex Focus Bridge GNOME extension, then log out and back in, so Modes can switch by app on GNOME Wayland",
       "title": "GNOME focus"
     }
   ]
