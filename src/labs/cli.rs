@@ -105,16 +105,48 @@ pub fn run(command: Option<&LabsCommand>) -> Result<()> {
     Ok(())
 }
 
-/// Says why a lab just turned on can't work in this session (Labs › Live
-/// typing on a compositor that offers no input method).
+/// Says why a lab just turned on can't work in this session: an input
+/// method the compositor lacks (Labs › Live typing), or a focus bridge Hex
+/// can't reach (Labs › GNOME focus).
 fn announce_note(feature: Feature, on: bool) {
-    if on
-        && feature == Feature::LiveTyping
-        && feature.managed().is_none()
-        && let Some(note) = live_typing_note()
-    {
+    if let Some(note) = lab_note(feature, on, bridge_available()) {
         println!("Note: {note}.");
     }
+}
+
+/// The note a lab prints right after it turns on, when this session can't
+/// run it: an input method the compositor lacks, or a bridge Hex can't
+/// reach.
+fn lab_note(feature: Feature, on: bool, bridge_available: bool) -> Option<&'static str> {
+    if !on || feature.managed().is_some() {
+        return None;
+    }
+    match feature {
+        Feature::LiveTyping => live_typing_note(),
+        Feature::GnomeFocus => gnome_focus_note(bridge_available),
+        _ => None,
+    }
+}
+
+/// Why Labs › GNOME focus can't work here: the Hex Focus Bridge extension
+/// isn't installed, or GNOME hasn't loaded it. `None` once it answers.
+fn gnome_focus_note(bridge_available: bool) -> Option<&'static str> {
+    (!bridge_available).then_some(
+        "The Hex Focus Bridge GNOME extension isn't installed or enabled yet: run gnome/install.sh in the hex-extensions repository, log out and back in (GNOME loads extensions at startup), then run gnome-extensions enable hex-focus@anomaly.hex",
+    )
+}
+
+/// Whether the Hex Focus Bridge owns its session-bus name. Only Linux ships
+/// the Lab, and `resolve` refuses it elsewhere, so nothing asks this on
+/// another OS.
+#[cfg(target_os = "linux")]
+fn bridge_available() -> bool {
+    crate::linux::gnome_focus::bridge_available()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn bridge_available() -> bool {
+    true
 }
 
 /// Why Labs › Live typing can't work here, on this Wayland compositor: it
@@ -354,4 +386,25 @@ fn list(settings: &AppSettings) -> String {
 pub fn run_retired_experiments() -> Result<()> {
     println!("Experiments are now Labs: hex labs, hex labs on|off <feature>");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gnome_focus_note_appears_only_while_the_bridge_is_absent() {
+        let note =
+            lab_note(Feature::GnomeFocus, true, false).expect("an absent bridge needs a note");
+        assert!(note.contains("gnome/install.sh"), "{note}");
+        assert!(note.contains("hex-extensions"), "{note}");
+        assert!(note.contains("log out and back in"), "{note}");
+        assert!(
+            note.contains("gnome-extensions enable hex-focus@anomaly.hex"),
+            "{note}"
+        );
+
+        assert_eq!(lab_note(Feature::GnomeFocus, true, true), None);
+        assert_eq!(lab_note(Feature::GnomeFocus, false, false), None);
+    }
 }

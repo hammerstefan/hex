@@ -469,8 +469,14 @@ X11, Hex reads the focused application from the active window's process name
 (`code`, `chrome`). On Wayland, compositors with the foreign-toplevel protocol
 (wlroots compositors such as Sway, niri, Hyprland) report the activated
 window's app ID, which Hex names by its `.desktop` entry
-(`google-chrome-stable`, `firefox`). GNOME and KDE don't report it, so the
-Global mode applies there.
+(`google-chrome-stable`, `firefox`). GNOME Wayland reports nothing itself;
+with the `gnome-focus` Lab (`hex labs on gnome-focus`, off by default) and
+the separately installed Hex Focus Bridge extension, Hex reads the focused
+application from the extension over the session bus and names it the same
+way. Install it with `./gnome/install.sh` in the hex-extensions repository,
+log out and back in (GNOME loads extensions at startup), then run
+`gnome-extensions enable hex-focus@anomaly.hex`; without it the Global mode
+applies. KDE Wayland has no such bridge, so the Global mode applies there.
 
 Website rules read the focused page's address through AT-SPI, the desktop
 accessibility bus, on X11 and Wayland. Firefox exposes it whenever the

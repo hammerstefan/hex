@@ -124,7 +124,7 @@ pub fn browser_speaker_names() -> bool {
 /// Labs › GNOME focus: read the focused application from the Hex Focus
 /// Bridge extension over the session bus, so Modes can follow the app on
 /// GNOME Wayland (Linux; read as the capture context snapshot is built).
-#[allow(dead_code)] // The capture context reads this next (hex-extensions#4).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn gnome_focus() -> bool {
     feature_on(Feature::GnomeFocus)
 }

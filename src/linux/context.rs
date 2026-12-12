@@ -1,8 +1,9 @@
 //! The focused application and web page on Linux, for dictation modes.
 //! X11 reports the active window's process and title. On Wayland the
 //! compositor's foreign-toplevel list (wlroots compositors, niri,
-//! Hyprland) reports the activated window's app ID and title; desktops
-//! without it (GNOME, KDE) report no focused window, and modes fall back to
+//! Hyprland) reports the activated window's app ID and title; GNOME
+//! reports nothing there, so with the `gnome-focus` Lab on Hex asks the
+//! separately installed Hex Focus Bridge extension, and KDE falls back to
 //! the global settings. AT-SPI then finds that window's page address.
 
 use std::collections::HashMap;
@@ -10,14 +11,14 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use wayland_client::backend::ObjectId;
-use wayland_client::globals::{registry_queue_init, GlobalListContents};
+use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
-use wayland_client::{event_created_child, Connection, Dispatch, Proxy, QueueHandle};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
 use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_handle_v1::{
     self, ZwlrForeignToplevelHandleV1,
 };
 use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_manager_v1::{
-    self, ZwlrForeignToplevelManagerV1, EVT_TOPLEVEL_OPCODE,
+    self, EVT_TOPLEVEL_OPCODE, ZwlrForeignToplevelManagerV1,
 };
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, Window};
@@ -103,11 +104,14 @@ impl PendingContext {
 /// and never looks up a later foreground window from the output queue.
 pub(crate) fn begin_capture(read_page: bool) -> PendingContext {
     let window = if crate::linux::session::LinuxSession::detect().is_wayland() {
-        // GNOME and KDE report no foreign toplevel. An XWayland window
+        // GNOME and KDE report no foreign toplevel. On GNOME the focus
+        // bridge names the window while its Lab is on. An XWayland window
         // (for example a browser launched with `--ozone-platform=x11`) is
         // still the X server's active window, so fall back to it rather
         // than losing the context entirely.
-        wayland_focused_window().or_else(x11_focused_window)
+        wayland_focused_window()
+            .or_else(gnome_focus_window)
+            .or_else(x11_focused_window)
     } else {
         x11_focused_window()
     };
@@ -312,9 +316,71 @@ fn process_name(pid: u32) -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
+/// The executable name Modes match, from the bridge's identities in the
+/// order ADR-0011 fixes: the desktop entry, the app id or window class
+/// through a desktop entry, the process, then the lowercased app id.
+fn bridge_application(
+    focus: &crate::linux::gnome_focus::BridgeFocus,
+    desktop_name: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let desktop_id = focus.desktop_id.trim();
+    let desktop_id = desktop_id.strip_suffix(".desktop").unwrap_or(desktop_id);
+    let entry = |id: &str| {
+        let id = id.trim();
+        (!id.is_empty()).then(|| desktop_name(id)).flatten()
+    };
+    entry(desktop_id)
+        .or_else(|| entry(&focus.app_id))
+        .or_else(|| entry(&focus.wm_class))
+        .or_else(|| {
+            u32::try_from(focus.pid)
+                .ok()
+                .filter(|pid| *pid > 0)
+                .and_then(process_name)
+        })
+        .or_else(|| {
+            let app_id = focus.app_id.trim();
+            (!app_id.is_empty()).then(|| app_id.to_lowercase())
+        })
+}
+
+/// The bridge's reply as a display-server window, named the way Modes match
+/// an application. The reply's process and title join the AT-SPI page
+/// lookup in the follow-up (hex-extensions#5), not here, so a GNOME
+/// dictation still has no page address.
+fn bridge_focused_window(focus: crate::linux::gnome_focus::BridgeFocus) -> Option<FocusedWindow> {
+    let application =
+        bridge_application(&focus, crate::application_catalog::desktop_application_name)?;
+    Some(FocusedWindow {
+        pid: None,
+        title: None,
+        app_id: Some(application),
+    })
+}
+
+/// The bridge's window while the `gnome-focus` Lab is on. The gate is read
+/// from the process-wide switches as every capture starts, so turning the
+/// Lab off stops the bridge call at once.
+fn gnome_focus_window() -> Option<FocusedWindow> {
+    gnome_focus_window_if(crate::labs::gnome_focus(), || {
+        crate::linux::gnome_focus::focused_window()
+    })
+}
+
+/// The Hex Focus Bridge's window while the `gnome-focus` Lab is on; while it
+/// is off the bridge is not asked at all.
+fn gnome_focus_window_if(
+    lab_on: bool,
+    read: impl FnOnce() -> Option<crate::linux::gnome_focus::BridgeFocus>,
+) -> Option<FocusedWindow> {
+    lab_on.then(read).flatten().and_then(bridge_focused_window)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::linux::gnome_focus::BridgeFocus;
 
     #[test]
     fn queued_context_keeps_the_stopped_window_and_its_page() {
@@ -362,6 +428,210 @@ mod tests {
     #[test]
     fn the_current_process_has_a_name() {
         assert!(super::process_name(std::process::id()).is_some());
+    }
+
+    fn focus(desktop_id: &str, app_id: &str, wm_class: &str, title: &str, pid: i32) -> BridgeFocus {
+        BridgeFocus {
+            desktop_id: desktop_id.into(),
+            app_id: app_id.into(),
+            wm_class: wm_class.into(),
+            title: title.into(),
+            pid,
+        }
+    }
+
+    /// A private `XDG_DATA_HOME` holding the desktop entries one test needs.
+    /// nextest gives each test its own process, so nothing else reads the
+    /// environment meanwhile; the lock serializes the tests that use it under
+    /// a plain `cargo test` run.
+    struct DesktopEntries {
+        directory: std::path::PathBuf,
+        previous: Option<std::ffi::OsString>,
+    }
+
+    static DESKTOP_ENTRIES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    impl DesktopEntries {
+        fn new(name: &str, entries: &[(&str, &str)]) -> Self {
+            let directory =
+                std::env::temp_dir().join(format!("hex-gnome-focus-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&directory);
+            let applications = directory.join("applications");
+            std::fs::create_dir_all(&applications).unwrap();
+            for (id, exec) in entries {
+                std::fs::write(
+                    applications.join(format!("{id}.desktop")),
+                    format!("[Desktop Entry]\nType=Application\nName={id}\nExec={exec}\n"),
+                )
+                .unwrap();
+            }
+            let previous = std::env::var_os("XDG_DATA_HOME");
+            // SAFETY: the caller holds DESKTOP_ENTRIES for the whole test,
+            // and nextest runs each test in its own process.
+            unsafe { std::env::set_var("XDG_DATA_HOME", &directory) };
+            Self {
+                directory,
+                previous,
+            }
+        }
+    }
+
+    impl Drop for DesktopEntries {
+        fn drop(&mut self) {
+            // SAFETY: as in `new`.
+            unsafe {
+                match &self.previous {
+                    Some(previous) => std::env::set_var("XDG_DATA_HOME", previous),
+                    None => std::env::remove_var("XDG_DATA_HOME"),
+                }
+            }
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    #[test]
+    fn a_desktop_id_loses_its_suffix_before_the_lookup() {
+        let looked_up = std::cell::RefCell::new(Vec::new());
+        let application =
+            bridge_application(&focus("org.example.Editor.desktop", "", "", "", 0), |id| {
+                looked_up.borrow_mut().push(id.to_owned());
+                (id == "org.example.Editor").then(|| "editor".to_owned())
+            });
+        assert_eq!(application.as_deref(), Some("editor"));
+        assert_eq!(looked_up.into_inner(), ["org.example.Editor"]);
+    }
+
+    #[test]
+    fn a_desktop_id_resolves_through_its_entries_exec_line() {
+        let _serial = DESKTOP_ENTRIES.lock().unwrap();
+        let _entries = DesktopEntries::new(
+            "herdr",
+            &[("herdr-app", "/home/example/.local/bin/herdr-app")],
+        );
+        assert_eq!(
+            bridge_application(
+                &focus("herdr-app.desktop", "", "", "", 0),
+                crate::application_catalog::desktop_application_name,
+            )
+            .as_deref(),
+            Some("herdr-app")
+        );
+    }
+
+    #[test]
+    fn a_flatpak_exec_line_reduces_to_the_application_name() {
+        let _serial = DESKTOP_ENTRIES.lock().unwrap();
+        let _entries = DesktopEntries::new(
+            "flatpak",
+            &[(
+                "org.mozilla.firefox",
+                "/usr/bin/flatpak run --branch=stable --arch=x86_64 org.mozilla.firefox @@u %u @@",
+            )],
+        );
+        assert_eq!(
+            bridge_application(
+                &focus("org.mozilla.firefox.desktop", "", "", "", 0),
+                crate::application_catalog::desktop_application_name,
+            )
+            .as_deref(),
+            Some("firefox")
+        );
+    }
+
+    #[test]
+    fn the_app_id_or_window_class_resolves_through_its_desktop_entry() {
+        let _serial = DESKTOP_ENTRIES.lock().unwrap();
+        let _entries =
+            DesktopEntries::new("firefox", &[("org.mozilla.firefox", "/usr/bin/firefox %u")]);
+        let resolve = |desktop_id: &str, app_id: &str, wm_class: &str| {
+            bridge_application(
+                &focus(desktop_id, app_id, wm_class, "", 0),
+                crate::application_catalog::desktop_application_name,
+            )
+        };
+        assert_eq!(
+            resolve("", "org.mozilla.firefox", "").as_deref(),
+            Some("firefox")
+        );
+        assert_eq!(
+            resolve("", "not.installed", "org.mozilla.firefox").as_deref(),
+            Some("firefox")
+        );
+        assert_eq!(
+            resolve("not-installed.desktop", "org.mozilla.firefox", "").as_deref(),
+            Some("firefox")
+        );
+    }
+
+    #[test]
+    fn the_process_names_the_application_when_no_entry_does() {
+        let name = std::fs::read_link("/proc/self/exe")
+            .expect("the test process has an executable")
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("the executable has a name")
+            .to_lowercase();
+        let application = bridge_application(
+            &focus("", "hex-bridge-test", "", "", std::process::id() as i32),
+            |_| None,
+        );
+        assert_eq!(application.as_deref(), Some(name.as_str()));
+        assert_ne!(application.as_deref(), Some("hex-bridge-test"));
+    }
+
+    #[test]
+    fn the_lowercased_app_id_is_the_last_resort() {
+        assert_eq!(
+            bridge_application(&focus("", "Herdr-App", "", "", 0), |_| None).as_deref(),
+            Some("herdr-app")
+        );
+        // A nonsense process id is never read from `/proc`.
+        assert_eq!(
+            bridge_application(&focus("", "Herdr-App", "", "", -12), |_| None).as_deref(),
+            Some("herdr-app")
+        );
+    }
+
+    #[test]
+    fn an_empty_or_whitespace_reply_names_no_application() {
+        let unresolved = |id: &str| -> Option<String> { panic!("looked up {id:?}") };
+        assert_eq!(
+            bridge_application(&focus("  ", "\t", " ", "Draft", 0), unresolved),
+            None
+        );
+        assert_eq!(
+            bridge_application(&focus("", "", "", "", -1), |_| None),
+            None
+        );
+    }
+
+    #[test]
+    fn the_bridge_is_not_asked_while_the_lab_is_off() {
+        let asked = std::cell::Cell::new(false);
+        let off = gnome_focus_window_if(false, || {
+            asked.set(true);
+            Some(focus("", "Herdr-App", "", "", 0))
+        });
+        assert!(off.is_none());
+        assert!(!asked.get());
+
+        let on = gnome_focus_window_if(true, || Some(focus("", "Herdr-App", "", "", 0)));
+        assert_eq!(
+            on.and_then(|window| window.app_id).as_deref(),
+            Some("herdr-app")
+        );
+    }
+
+    #[test]
+    fn a_bridge_reply_names_the_application_but_no_page_yet() {
+        let window = bridge_focused_window(focus("", "Herdr-App", "", "Draft", 4242))
+            .expect("the reply names an application");
+        assert_eq!(window.app_id.as_deref(), Some("herdr-app"));
+        // The process and title reach the page lookup in #5, not here.
+        assert_eq!(window.pid, None);
+        assert_eq!(window.title, None);
+
+        assert!(bridge_focused_window(focus("", "", "", "Draft", 4242)).is_none());
     }
 
     /// Manual probe: `cargo test linux_context_reads_the_focused_window --
